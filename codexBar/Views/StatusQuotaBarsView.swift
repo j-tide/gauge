@@ -42,6 +42,7 @@ final class StatusQuotaBarsView: NSView {
     private(set) var emptyStateText: String?
     private let fills = [CALayer(), CALayer()]
     private var labelWidth: CGFloat = 0
+    private var visibleValueWidth: CGFloat = 0
     private var lastLayoutBounds: NSRect = .zero
     private var isEmptyPillState: Bool {
         rows.count == 1 && rows[0].label.isEmpty && rows[0].displayPercent == nil
@@ -84,8 +85,8 @@ final class StatusQuotaBarsView: NSView {
         return max(Self.standardContentWidth, natural)
     }
 
-    private var trackWidth: CGFloat {
-        let available = contentWidth - leadingTrackOffset - metrics.gap - metrics.valueWidth
+    var trackWidth: CGFloat {
+        let available = contentWidth - leadingTrackOffset - metrics.gap - visibleValueWidth
         return max(Self.minTrackWidth, available)
     }
 
@@ -106,6 +107,7 @@ final class StatusQuotaBarsView: NSView {
         if previous.map(\.label) != rows.map(\.label) || previous.count != rows.count {
             labelWidth = Self.columnWidth(rows.map(\.label), font: metrics.labelFont)
         }
+        visibleValueWidth = Self.columnWidth(rows.map(\.value), font: metrics.valueFont)
         setAccessibilityElement(!rows.isEmpty)
         setAccessibilityValue(isEmptyPillState
             ? (emptyStateText ?? rows.map(\.text).joined(separator: ", "))

@@ -57,10 +57,14 @@ struct MenuQuotaPresentationTests {
         view.setRows([.init(prefix: "", window: "5h", remainingPercent: 100, amount: .remaining),
                       .init(prefix: "", window: "7d", remainingPercent: 100, amount: .remaining)])
         let fullTrack = try #require(view.layer?.sublayers?.first { $0.name == "quota-fill" })
-        let trackEnd = Int(fullTrack.position.x + fullTrack.bounds.width)
+        let fullValueLayoutWidth = view.trackWidth
+        let contentWidth = view.contentWidth
 
         view.setRows([.init(prefix: "", window: "5h", remainingPercent: 9, amount: .remaining),
                       .init(prefix: "", window: "7d", remainingPercent: 7, amount: .remaining)])
+        let trackEnd = Int(fullTrack.position.x + view.trackWidth)
+        #expect(view.trackWidth > fullValueLayoutWidth)
+        #expect(view.contentWidth == contentWidth)
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width),
                                                   pixelsHigh: Int(bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
                                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -93,7 +97,7 @@ struct MenuQuotaPresentationTests {
 
         view.setRows([.init(prefix: "A", window: "G·5h", remainingPercent: 25.5, amount: .used, isStale: true),
                       .init(prefix: "A", window: "G·7d", remainingPercent: nil, amount: .used)])
-        #expect(abs(fills[0].bounds.width / trackWidth - 0.745) < 0.001 && fills[0].backgroundColor == color)
+        #expect(abs(fills[0].bounds.width / view.trackWidth - 0.745) < 0.001 && fills[0].backgroundColor == color)
         #expect(fills[0].opacity < 1 && fills[1].isHidden && fills[1].bounds.isEmpty)
         #expect(view.rows.map(\.value) == ["75%*", "—"])
 

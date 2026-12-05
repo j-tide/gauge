@@ -104,6 +104,9 @@ nonisolated struct AntigravityQuota: Codable, Equatable, Sendable {
     private var hasGroupReadings: Bool { groups?.contains { $0.buckets.contains { $0.remaining != nil } } == true }
     private var hasModelReadings: Bool { models?.contains { $0.remaining != nil } == true }
     var hasReadings: Bool { isForbidden == true || hasGroupReadings || hasModelReadings }
+    var hasGeminiReadings: Bool {
+        groups?.contains { $0.id == "gemini" && $0.buckets.contains { $0.remaining != nil } } == true
+    }
     var observedAt: Date? {
         guard let lastUpdated, lastUpdated > 0 else { return nil }
         let time = Double(lastUpdated)

@@ -9,6 +9,7 @@ private actor NativeQuotaFixture: AntigravityQuotaSource {
     var failure = false
     private var cliUnavailable = false
     private(set) var desktopReads: [Bool] = []
+    private(set) var startupAccounts: [AntigravityLoginIdentity] = []
     var delayed = false
     var started = false
     var continuation: CheckedContinuation<AntigravityQuotaObservation, Error>?
@@ -23,6 +24,10 @@ private actor NativeQuotaFixture: AntigravityQuotaSource {
         if delayed { return try await withCheckedThrowingContinuation { continuation = $0 } }
         return response
     }
+    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
+        startupAccounts.append(expected)
+        return try await read(expected: expected, openDesktop: false)
+    }
     func delay() { delayed = true }
     func fail() { failure = true }
     func removeCLI() { cliUnavailable = true }
@@ -34,6 +39,52 @@ private actor NativeQuotaFixture: AntigravityQuotaSource {
 
 @MainActor
 struct NativeQuotaStoreTests {
+    @Test func startupPublishesOnlyFreshQuotaForTheConfirmedDesktopAccount() async throws {
+        let current = try #require(AntigravityLoginIdentity("desktop@example.test"))
+        let previous = try #require(AntigravityLoginIdentity("previous@example.test"))
+        let library = AntigravityAccountLibrary(file: nil)
+        let cachedAt = Date().addingTimeInterval(-3)
+        let cache = try AntigravityNativeQuota.statusLine(
+            Data(#"{"email":"previous@example.test","quota":{"gemini-weekly":{"remaining_fraction":0.18}}}"#.utf8),
+            sampled: cachedAt
+        ).quota
+        for account in [previous, current] {
+            try library.remember(account, at: cachedAt)
+            try library.setQuota(cache, for: account)
+        }
+        let source = try NativeQuotaFixture(email: current.email)
+        await source.delay()
+        let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.unavailable, settingsEvidence: .signedIn(current)),
+                                     quotaSource: source, oauthConfig: { nil })
+
+        let startup = Task { await store.refresh(minimumInterval: 120, confirmDesktopIfNeeded: true) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await source.continuation == nil && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        try #require(await source.continuation != nil)
+        #expect(await source.startupAccounts == [current])
+        #expect(store.refreshing)
+        #expect(store.currentAccount == nil)
+        await source.finish()
+        await startup.value
+        #expect(store.currentAccount?.identity == current)
+        #expect(store.currentAccount?.quota?.minimumRemaining == 80)
+        #expect(library.entries.first { $0.identity == previous }?.quota == cache)
+    }
+
+    @Test func startupDoesNotReadCLIWithoutDesktopConfirmation() async throws {
+        let library = AntigravityAccountLibrary(file: nil)
+        let cached = try #require(AntigravityLoginIdentity("previous@example.test"))
+        try library.remember(cached, at: .now)
+        let source = try NativeQuotaFixture(email: cached.email)
+        let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.unavailable), quotaSource: source)
+
+        await store.refresh(confirmDesktopIfNeeded: true)
+        #expect(!store.refreshing && store.currentAccount == nil)
+        #expect(await !source.started)
+    }
+
     @Test func openingThePopupRefreshesQuotaEvenIfItClosesBeforeTheReadFinishes() async throws {
         let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let source = try NativeQuotaFixture(email: id.email)

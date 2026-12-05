@@ -4,6 +4,16 @@ import Testing
 @testable import codexAppBar
 
 struct AntigravityNativeQuotaTests {
+    @Test func startupUsesConfirmedDesktopGeminiQuotaBeforeCLI() async throws {
+        let identity = try #require(AntigravityLoginIdentity("desktop@example.test"))
+        let reader = AntigravityQuotaReader(execute: { throw AntigravityQuotaReadError.missingCLI })
+        let sample = try await reader.readStartupQuota(expected: identity, desktopLabels: [
+            "Gemini Models", "Weekly Limit Remaining 62%", "Five Hour Limit Remaining 0%",
+        ])
+        #expect(sample.email == identity.email)
+        #expect(sample.quota.groups?.first?.displayBuckets.map(\.remaining) == [0, 62])
+    }
+
     @Test func statusLineQueryWaitsForTheChildToExitBeforeReturning() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

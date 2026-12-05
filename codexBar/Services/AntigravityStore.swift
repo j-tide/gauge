@@ -482,10 +482,12 @@ final class AntigravityStore: ObservableObject {
     func refresh(force: Bool = false, desktopMode: DesktopRefreshMode = .passive, expectedAccount: AntigravityLoginIdentity? = nil,
                  discoverIfEmpty: Bool = false, minimumInterval: TimeInterval? = nil, confirmDesktopIfNeeded: Bool = false) async {
         guard !refreshing, login == .idle, enabled || desktopMode != .passive || discoverIfEmpty else { return }
+        let needsStartupRefresh = confirmDesktopIfNeeded && desktopMode == .passive && expectedAccount == nil
+            && verified == nil && desktopVerification != .pendingSwitch
         let interval: TimeInterval = minimumInterval ?? (discoverIfEmpty ? 30 : 300)
         if !force, desktopMode == .passive {
             if let lastPassiveRefresh, (0..<interval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
-            if lastPassiveRefresh == nil, minimumInterval != nil, let latest = fetchedAt,
+            if !needsStartupRefresh, lastPassiveRefresh == nil, minimumInterval != nil, let latest = fetchedAt,
                (0..<interval).contains(now().timeIntervalSince(latest)) {
                 lastPassiveRefresh = latest
                 return
@@ -498,6 +500,11 @@ final class AntigravityStore: ObservableObject {
         let read = readSequence
         func stillValid() -> Bool { token == generation && read == readSequence && login == .idle && !Task.isCancelled }
         defer { if token == generation { refreshing = false } }
+        if needsStartupRefresh {
+            await refreshStartupAccount(stillValid: stillValid)
+            return
+        }
+
         var cliFailure: Error?
         var refreshedViaDesktop: AntigravityLoginIdentity?
         var shouldRunDesktopStep = true
@@ -589,6 +596,41 @@ final class AntigravityStore: ObservableObject {
                 group.addTask { @MainActor in
                     _ = await self.refreshCredentialedAccount(identity, config: config)
                 }
+            }
+        }
+    }
+
+    private func refreshStartupAccount(stillValid: () -> Bool) async {
+        var confirmed: AntigravityLoginIdentity?
+        do {
+            let evidence = try await desktop.startupQuotaEvidence()
+            guard stillValid() else { return }
+            switch evidence.session {
+            case .unavailable:
+                if needsAccessibilityPermission { desktopProblem = nil }
+                return
+            case .signedOut, .authorizationCode:
+                desktopProblem = .native(.needsLogin)
+                return
+            case .signedIn(let identity):
+                confirmed = identity
+                let snapshot = try await quotaSource.readStartupQuota(expected: identity, desktopLabels: evidence.quotaLabels)
+                guard stillValid() else { return }
+                guard AntigravityLoginIdentity(snapshot.email) == identity else { throw AntigravityQuotaReadError.mismatchedAccount }
+                guard snapshot.quota.hasGeminiReadings else { throw AntigravityQuotaReadError.unavailable }
+                try library.remember(identity, at: now())
+                try library.setQuota(snapshot.quota, for: identity)
+                try accept(identity)
+                quotaProblem = nil
+            }
+        } catch {
+            guard stillValid() else { return }
+            if let confirmed, (error as? NativeAntigravityError) != .identityChanged {
+                // Only the desktop-confirmed account can supply a last-known reading.
+                try? accept(confirmed)
+                quotaProblem = error.localizedDescription
+            } else {
+                recordDesktopError(error)
             }
         }
     }

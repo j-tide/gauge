@@ -68,11 +68,13 @@ final class BackgroundRefresher {
     private func tick() async {
         TokenStatsService.shared.refreshIfNeeded()
         let viewingAntigravity = UsagePlatform.selected() == .antigravity
-        if AntigravityStore.shared.enabled || viewingAntigravity {
+        let antigravityStore = AntigravityStore.shared
+        let usesAntigravity = antigravityStore.enabled || viewingAntigravity
+        if usesAntigravity {
             TokenStatsService.antigravity.refreshIfNeeded()
         }
-        async let antigravity: Void = AntigravityStore.shared.refresh(
-            discoverIfEmpty: viewingAntigravity, confirmDesktopIfNeeded: viewingAntigravity
+        async let antigravity: Void = antigravityStore.refresh(
+            discoverIfEmpty: viewingAntigravity, confirmDesktopIfNeeded: usesAntigravity
         )
         await RefreshService.shared.refreshExpiring(store: store)
         await WhamService.shared.refreshAll(store: store)

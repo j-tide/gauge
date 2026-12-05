@@ -28,11 +28,23 @@ nonisolated enum AntigravityDesktopObservationMode: Sendable {
     case visibleOnly, runningSettings, interactive
 }
 
+nonisolated struct AntigravityStartupQuotaEvidence: Sendable {
+    let session: AntigravitySessionEvidence
+    var quotaLabels: [String]? = nil
+}
+
 nonisolated protocol AntigravityAccountSurface: Sendable {
     func observe(_ mode: AntigravityDesktopObservationMode) async throws -> AntigravitySessionEvidence
+    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence
     func beginLogin(target: AntigravityLoginIdentity?, replacing: AntigravityLoginIdentity?) async throws -> AntigravityLoginStep
     func focusAuthorizationCode() async throws -> Bool
     func submitAuthorizationCode(_ code: String) async throws
+}
+
+nonisolated extension AntigravityAccountSurface {
+    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
+        .init(session: try await observe(.runningSettings))
+    }
 }
 
 nonisolated enum NativeAntigravityError: Error, Equatable {

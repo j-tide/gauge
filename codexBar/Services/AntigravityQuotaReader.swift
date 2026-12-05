@@ -3,6 +3,19 @@ import Foundation
 
 nonisolated protocol AntigravityQuotaSource: Sendable {
     func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation
+    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation
+}
+
+nonisolated extension AntigravityQuotaSource {
+    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
+        if let desktopLabels,
+           let observation = try? AntigravityNativeQuota.display(desktopLabels, sampled: Date(), expected: expected.email,
+                                                                 verifiedDesktopAccount: expected.email),
+           observation.quota.hasGeminiReadings {
+            return observation
+        }
+        return try await read(expected: expected, openDesktop: false)
+    }
 }
 
 actor AntigravityQuotaReader: AntigravityQuotaSource {

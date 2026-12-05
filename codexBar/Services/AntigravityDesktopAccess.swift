@@ -18,12 +18,26 @@ nonisolated extension AntigravityScreen {
         return button(AntigravityAccountLabels.account) != nil || settingsOverlayOpen
     }
 
-    fileprivate var settingsOverlayOpen: Bool {
-        items.contains { item in
+    private var settingsOverlayQuery: [URLQueryItem]? {
+        for item in items {
             guard item.role == "AXWebArea", let url = item.url, let host = url.host,
-                  ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) else { return false }
-            return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-                .contains { $0.name == "settingsOpen" && $0.value == "true" } == true
+                  ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host),
+                  let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  query.contains(where: { $0.name == "settingsOpen" && $0.value == "true" }) else { continue }
+            return query
+        }
+        return nil
+    }
+
+    fileprivate var settingsOverlayOpen: Bool { settingsOverlayQuery != nil }
+
+    fileprivate var selectedSettingsButton: Int? {
+        guard let page = settingsOverlayQuery?.first(where: { $0.name == "settingsScreen" })?.value else { return nil }
+        switch page.lowercased() {
+        case "account": return accountSettingsButton
+        case "models": return button(AntigravityAccountLabels.models)
+        case "general": return button(["General", "常规", "通用"])
+        default: return button([page])
         }
     }
 
@@ -121,10 +135,17 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
     private func observeRunningSettings(_ app: NSRunningApplication) async throws -> AntigravitySessionEvidence {
         let initial = try read(app)
         let evidence = initial.view.observedSession
-        guard evidence == .unavailable, !initial.view.settingsOverlayOpen, !initial.view.isSettings,
-              verifiedReceiver(app.processIdentifier),
-              let settings = initial.view.button(AntigravityAccountLabels.settings) else { return evidence }
+        guard evidence == .unavailable, !initial.view.isSettings else { return evidence }
+        return try await withRunningSettings(app, from: initial) { $0.view.observedSession } ?? .unavailable
+    }
 
+    private func withRunningSettings<Result>(
+        _ app: NSRunningApplication, from initial: Frame, readSettings: (Frame) async throws -> Result
+    ) async throws -> Result? {
+        guard verifiedReceiver(app.processIdentifier) else { return nil }
+        if initial.view.isSettings { return try await readSettings(initial) }
+        guard !initial.view.settingsOverlayOpen,
+              let settings = initial.view.button(AntigravityAccountLabels.settings) else { return nil }
         try press(initial.elements[settings])
         defer {
             if let current = try? read(app), current.view.settingsOverlayOpen {
@@ -138,7 +159,8 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
             }
         }
         let settingsFrame = try await wait(app) { $0.settingsOverlayOpen && $0.observedSession != .unavailable }
-        return settingsFrame.view.observedSession
+        guard settingsFrame.view.isSettings else { return nil }
+        return try await readSettings(settingsFrame)
     }
 
     func runningConversations(for account: AntigravityLoginIdentity) async throws -> [AntigravityConversationActivity]? {
@@ -312,6 +334,36 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
         }
         guard try await observe(.interactive) == .signedIn(expected) else { throw NativeAntigravityError.identityChanged }
         return text
+    }
+
+    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
+        guard let app = try await desktop(open: false) else { return .init(session: .unavailable) }
+        let initial = try read(app)
+        let evidence = initial.view.observedSession
+        guard evidence != .signedOut, evidence != .authorizationCode else { return .init(session: evidence) }
+        return try await withRunningSettings(app, from: initial) { settings in
+            let confirmed = settings.view.observedSession
+            guard case .signedIn = confirmed else { return .init(session: confirmed) }
+            if settings.view.modelQuotaVisible {
+                return .init(session: confirmed, quotaLabels: settings.view.items.flatMap(\.labels))
+            }
+            guard let models = settings.view.button(AntigravityAccountLabels.models) else { return .init(session: confirmed) }
+            let restore = initial.view.isSettings ? initial.view.selectedSettingsButton : nil
+            if initial.view.isSettings && restore == nil { return .init(session: confirmed) }
+            do { try press(settings.elements[models]) }
+            catch NativeAntigravityError.accountView { return .init(session: confirmed) }
+            defer {
+                if let restore, let current = try? read(app), current.view.modelQuotaVisible {
+                    AXUIElementPerformAction(initial.elements[restore], kAXPressAction as CFString)
+                }
+            }
+            let page = try await wait(app) { screen in
+                screen.modelQuotaVisible && screen.items.contains { $0.labels.contains { $0.contains("%") } }
+            }
+            let current = page.view.observedSession
+            guard current == confirmed, page.view.modelQuotaVisible else { return .init(session: current) }
+            return .init(session: current, quotaLabels: page.view.items.flatMap(\.labels))
+        } ?? .init(session: evidence)
     }
 
     private func accountFrame(_ application: NSRunningApplication, navigate: Bool, allowSettingsProfile: Bool = false) async throws -> Frame {

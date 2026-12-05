@@ -51,6 +51,33 @@ struct MenuQuotaPresentationTests {
         #expect(!view.isAccessibilityElement())
     }
 
+    @Test func shortPercentagesDrawCloseToTheTrack() throws {
+        let bounds = NSRect(x: 0, y: 0, width: 120, height: 24)
+        let view = StatusQuotaBarsView(frame: bounds)
+        view.setRows([.init(prefix: "", window: "5h", remainingPercent: 100, amount: .remaining),
+                      .init(prefix: "", window: "7d", remainingPercent: 100, amount: .remaining)])
+        let fullTrack = try #require(view.layer?.sublayers?.first { $0.name == "quota-fill" })
+        let trackEnd = Int(fullTrack.position.x + fullTrack.bounds.width)
+
+        view.setRows([.init(prefix: "", window: "5h", remainingPercent: 9, amount: .remaining),
+                      .init(prefix: "", window: "7d", remainingPercent: 7, amount: .remaining)])
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width),
+                                                  pixelsHigh: Int(bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
+                                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                  bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+        view.draw(bounds)
+
+        let firstTextPixel = try #require((trackEnd..<bitmap.pixelsWide).first { x in
+            (0..<bitmap.pixelsHigh).contains { y in
+                (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.6
+            }
+        })
+        #expect((3...7).contains(firstTextPixel - trackEnd))
+    }
+
     @Test func nativeTracksAlignAndFillFromTheReadingWhenTheModeChanges() throws {
         let view = StatusQuotaBarsView(frame: NSRect(x: 0, y: 0, width: 115, height: 24))
         let full = MenuQuotaLine(prefix: "A", window: "G·7d", remainingPercent: 100, amount: .remaining)

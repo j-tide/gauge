@@ -181,10 +181,7 @@ final class StatusQuotaBarsView: NSView {
                 label.draw(at: NSPoint(x: bounds.minX, y: rect.midY - label.size(withAttributes: labelAttributes).height / 2),
                            withAttributes: labelAttributes)
             }
-            let valueX = row.displayPercent == nil
-                ? rect.maxX + metrics.gap + (metrics.valueWidth - size.width) / 2
-                : rect.maxX + metrics.gap + metrics.valueWidth - size.width
-            value.draw(at: NSPoint(x: valueX, y: rect.midY - size.height / 2),
+            value.draw(at: NSPoint(x: rect.maxX + metrics.gap, y: rect.midY - size.height / 2),
                        withAttributes: valueAttributes)
             let trackPath = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
             if row.displayPercent == nil {

@@ -377,4 +377,48 @@ struct NativeQuotaStoreTests {
         #expect(abs(geminiRemaining[0] - 34) < 0.0001)
         #expect(abs(geminiRemaining[1] - 55) < 0.0001)
     }
+
+    @Test func unavailableStartupDoesNotThrottleImmediatePopupConfirmAndRefresh() async throws {
+        let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let desktop = TestAntigravityDesktop(.unavailable)
+        let source = try NativeQuotaFixture(email: id.email)
+        let library = AntigravityAccountLibrary(file: nil)
+        try library.remember(id, at: now)
+        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
+                                     oauthConfig: { nil }, now: { now })
+
+        await store.refresh(confirmDesktopIfNeeded: true)
+        #expect(store.currentAccount == nil)
+        #expect(await !source.started)
+
+        await desktop.show(.signedIn(id))
+        await store.refresh(minimumInterval: 30, confirmDesktopIfNeeded: true)
+        #expect(store.currentAccount?.identity == id)
+        #expect(store.currentAccount?.quota?.minimumRemaining == 80)
+        #expect(await source.startupAccounts == [id])
+    }
+
+    @Test func backgroundDiscoverIfEmptyUsesLongIntervalWhenAccountsAlreadyExist() async throws {
+        let id = try #require(AntigravityLoginIdentity("existing@example.test"))
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var current = start
+        let desktop = TestAntigravityDesktop(.signedIn(id))
+        let source = try NativeQuotaFixture(email: id.email)
+        let library = AntigravityAccountLibrary(file: nil)
+        try library.remember(id, at: start)
+        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
+                                     oauthConfig: { nil }, now: { current })
+
+        await store.refresh(discoverIfEmpty: true)
+        #expect(await desktop.observations.count == 1)
+
+        current = start.addingTimeInterval(31)
+        await store.refresh(discoverIfEmpty: true)
+        #expect(await desktop.observations.count == 1)
+
+        current = start.addingTimeInterval(301)
+        await store.refresh(discoverIfEmpty: true)
+        #expect(await desktop.observations.count == 2)
+    }
 }

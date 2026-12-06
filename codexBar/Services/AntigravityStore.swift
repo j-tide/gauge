@@ -484,7 +484,7 @@ final class AntigravityStore: ObservableObject {
         guard !refreshing, login == .idle, enabled || desktopMode != .passive || discoverIfEmpty else { return }
         let needsStartupRefresh = confirmDesktopIfNeeded && desktopMode == .passive && expectedAccount == nil
             && verified == nil && desktopVerification != .pendingSwitch
-        let interval: TimeInterval = minimumInterval ?? (discoverIfEmpty ? 30 : 300)
+        let interval: TimeInterval = minimumInterval ?? ((discoverIfEmpty && accounts.isEmpty) ? 30 : 300)
         if !force, desktopMode == .passive {
             if let lastPassiveRefresh, (0..<interval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
             if !needsStartupRefresh, lastPassiveRefresh == nil, minimumInterval != nil, let latest = fetchedAt,
@@ -493,7 +493,9 @@ final class AntigravityStore: ObservableObject {
                 return
             }
         }
-        lastPassiveRefresh = now()
+        if !needsStartupRefresh {
+            lastPassiveRefresh = now()
+        }
         refreshing = true
         let token = generation
         readSequence &+= 1
@@ -501,7 +503,11 @@ final class AntigravityStore: ObservableObject {
         func stillValid() -> Bool { token == generation && read == readSequence && login == .idle && !Task.isCancelled }
         defer { if token == generation { refreshing = false } }
         if needsStartupRefresh {
-            await refreshStartupAccount(stillValid: stillValid)
+            let outcome = await refreshStartupAccount(stillValid: stillValid)
+            if outcome.throttleNextPassiveRefresh, stillValid() {
+                lastPassiveRefresh = now()
+            }
+            await refreshCloudAccounts(excluding: outcome.refreshedViaDesktop, stillValid: stillValid)
             return
         }
 
@@ -584,15 +590,32 @@ final class AntigravityStore: ObservableObject {
             }
         }
 
-        guard expectedAccount == nil, stillValid(), let config = oauthConfig() else { return }
+        guard expectedAccount == nil else { return }
+        await refreshCloudAccounts(excluding: refreshedViaDesktop, stillValid: stillValid)
+    }
+
+    private func refreshCloudAccounts(excluding refreshedViaDesktop: AntigravityLoginIdentity?, stillValid: () -> Bool) async {
+        guard stillValid(), let config = oauthConfig() else { return }
         let targets = accounts.map(\.identity).filter { identity in
             identity != refreshedViaDesktop
                 && library.hasCredentials(for: identity)
                 && !library.isTokenExpired(for: identity)
         }
         guard !targets.isEmpty else { return }
+        let maxConcurrency = 5
         await withTaskGroup(of: Void.self) { group in
-            for identity in targets {
+            var index = 0
+            while index < min(maxConcurrency, targets.count) {
+                let identity = targets[index]
+                index += 1
+                group.addTask { @MainActor in
+                    _ = await self.refreshCredentialedAccount(identity, config: config)
+                }
+            }
+            while await group.next() != nil {
+                guard stillValid(), index < targets.count else { continue }
+                let identity = targets[index]
+                index += 1
                 group.addTask { @MainActor in
                     _ = await self.refreshCredentialedAccount(identity, config: config)
                 }
@@ -600,37 +623,45 @@ final class AntigravityStore: ObservableObject {
         }
     }
 
-    private func refreshStartupAccount(stillValid: () -> Bool) async {
+    private struct StartupRefreshOutcome {
+        let refreshedViaDesktop: AntigravityLoginIdentity?
+        let throttleNextPassiveRefresh: Bool
+    }
+
+    private func refreshStartupAccount(stillValid: () -> Bool) async -> StartupRefreshOutcome {
         var confirmed: AntigravityLoginIdentity?
         do {
             let evidence = try await desktop.startupQuotaEvidence()
-            guard stillValid() else { return }
+            guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
             switch evidence.session {
             case .unavailable:
                 if needsAccessibilityPermission { desktopProblem = nil }
-                return
+                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false)
             case .signedOut, .authorizationCode:
                 desktopProblem = .native(.needsLogin)
-                return
+                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: true)
             case .signedIn(let identity):
                 confirmed = identity
                 let snapshot = try await quotaSource.readStartupQuota(expected: identity, desktopLabels: evidence.quotaLabels)
-                guard stillValid() else { return }
+                guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
                 guard AntigravityLoginIdentity(snapshot.email) == identity else { throw AntigravityQuotaReadError.mismatchedAccount }
                 guard snapshot.quota.hasGeminiReadings else { throw AntigravityQuotaReadError.unavailable }
                 try library.remember(identity, at: now())
                 try library.setQuota(snapshot.quota, for: identity)
                 try accept(identity)
                 quotaProblem = nil
+                return .init(refreshedViaDesktop: identity, throttleNextPassiveRefresh: true)
             }
         } catch {
-            guard stillValid() else { return }
+            guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
             if let confirmed, (error as? NativeAntigravityError) != .identityChanged {
                 // Only the desktop-confirmed account can supply a last-known reading.
                 try? accept(confirmed)
                 quotaProblem = error.localizedDescription
+                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false)
             } else {
                 recordDesktopError(error)
+                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: needsAccessibilityPermission)
             }
         }
     }

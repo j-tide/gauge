@@ -264,13 +264,21 @@ struct AntigravityPanel: View {
         }
     }
 
-    private func subscriptionValidity(_ account: AntigravityAccount) -> AccountCard.Validity {
+    static func subscriptionValidityText(for account: AntigravityAccount) -> String? {
         let calendar = Calendar(identifier: .gregorian)
-        let date = account.subscriptionValidThrough.flatMap { calendar.date(from: $0) }
-        let label = date.map { date in
-            let formatted = date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
-            return L.zh ? "有效期至 \(formatted)" : "Valid through \(formatted)"
-        } ?? (L.zh ? "有效期未设置" : "Validity not set")
+        guard let date = account.subscriptionValidThrough.flatMap({ calendar.date(from: $0) }) else {
+            return nil
+        }
+        let formatted = date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
+        return L.zh ? "有效期至 \(formatted)" : "Valid through \(formatted)"
+    }
+
+    private func subscriptionValidity(_ account: AntigravityAccount) -> AccountCard.Validity? {
+        let calendar = Calendar(identifier: .gregorian)
+        guard let date = account.subscriptionValidThrough.flatMap({ calendar.date(from: $0) }),
+              let label = Self.subscriptionValidityText(for: account) else {
+            return nil
+        }
         return .init(text: label, help: L.zh ? "点击填写订阅有效期" : "Edit the subscription validity date",
                      edit: { editSubscriptionValidity(for: account, date: date) })
     }

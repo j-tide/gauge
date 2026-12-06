@@ -50,4 +50,14 @@ struct AccountCardTests {
         let legacy = try #require(models.cardSections(pinnedGroup: "") { _ in }.first)
         #expect(legacy.pin == nil && legacy.readings.first?.usedPercent == 20)
     }
+
+    @Test func antigravityHidesUnsetSubscriptionValidityAndFormatsSavedDate() throws {
+        let identity = try #require(AntigravityLoginIdentity("validity@example.test"))
+        var account = AntigravityAccount(identity: identity, lastSeen: .now, quota: nil)
+        #expect(AntigravityPanel.subscriptionValidityText(for: account) == nil)
+
+        account.subscriptionValidThrough = DateComponents(year: 2027, month: 1, day: 17)
+        let formatted = try #require(AntigravityPanel.subscriptionValidityText(for: account))
+        #expect(formatted.contains("2027"))
+    }
 }

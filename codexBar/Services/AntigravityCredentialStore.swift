@@ -16,7 +16,7 @@ nonisolated struct AntigravityCredentials: Codable, Equatable, Sendable {
     func isAccessTokenUsable(at now: Date = Date()) -> Bool {
         guard !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard let expiresAt = accessTokenExpiresAt else { return true }
-        return expiresAt.timeIntervalSince(now) > 300
+        return expiresAt.timeIntervalSince(now) > 900
     }
 }
 

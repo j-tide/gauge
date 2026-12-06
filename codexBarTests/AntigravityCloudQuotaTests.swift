@@ -149,4 +149,29 @@ struct AntigravityCloudQuotaTests {
         #expect(store.accounts.first(where: { $0.identity == two })?.quota?.minimumRemaining == 25)
         #expect(store.backupAccounts.map(\.identity) == [one, two])
     }
+
+    @Test func oauthConfigStoreRequiresConfigurationAndPrefersEnvironment() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let missingFile = folder.appendingPathComponent("missing-oauth.json")
+
+        #expect(AntigravityOAuthConfigStore.load(file: missingFile, environment: [:]) == nil)
+
+        let customFile = folder.appendingPathComponent("custom-oauth.json")
+        try AntigravityOAuthConfigStore.save(
+            AntigravityOAuthConfig(clientId: "file-id", clientSecret: "file-secret"),
+            to: customFile
+        )
+        #expect(AntigravityOAuthConfigStore.load(file: customFile, environment: [:]) == AntigravityOAuthConfig(clientId: "file-id", clientSecret: "file-secret"))
+
+        let envLoaded = AntigravityOAuthConfigStore.load(
+            file: customFile,
+            environment: [
+                "ANTIGRAVITY_OAUTH_CLIENT_ID": "env-id",
+                "ANTIGRAVITY_OAUTH_CLIENT_SECRET": "env-secret",
+            ]
+        )
+        #expect(envLoaded == AntigravityOAuthConfig(clientId: "env-id", clientSecret: "env-secret"))
+    }
 }

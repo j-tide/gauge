@@ -122,12 +122,15 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
     nonisolated private static let tokenURL = "https://oauth2.googleapis.com/token"
     nonisolated private static let userInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
     nonisolated private static let callbackPath = "/oauth-callback"
+    nonisolated static let oauthUserAgent = "vscode/1.X.X (Antigravity/4.3.0)"
     private static let scopes = [
         "openid",
-        "email",
-        "profile",
         "https://www.googleapis.com/auth/cloud-platform",
         "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/cclog",
+        "https://www.googleapis.com/auth/experimentsandconfigs",
+        "https://www.googleapis.com/auth/aicode",
     ].joined(separator: " ")
 
     private let callbackPort: UInt16
@@ -290,6 +293,7 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue(oauthUserAgent, forHTTPHeaderField: "User-Agent")
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-._~"))
         let body = [
             "client_id": config.clientId,

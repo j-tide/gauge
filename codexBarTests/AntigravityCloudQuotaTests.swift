@@ -48,8 +48,36 @@ private struct FailingNativeQuotaSource: AntigravityQuotaSource {
     }
 }
 
+private actor RecordedRequests {
+    struct Entry: Sendable {
+        let url: URL
+        let userAgent: String?
+        let authorization: String?
+    }
+
+    private(set) var entries: [Entry] = []
+
+    func append(_ request: URLRequest) {
+        entries.append(Entry(
+            url: request.url!,
+            userAgent: request.value(forHTTPHeaderField: "User-Agent"),
+            authorization: request.value(forHTTPHeaderField: "Authorization")
+        ))
+    }
+}
+
+private nonisolated func jsonResponse(_ url: URL, status: Int, object: Any) throws -> (Data, URLResponse) {
+    let data = try JSONSerialization.data(withJSONObject: object)
+    let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    return (data, response)
+}
+
 @MainActor
 struct AntigravityCloudQuotaTests {
+    private nonisolated static let testOAuthConfig = AntigravityOAuthConfig(
+        clientId: "test-client-id", clientSecret: "test-client-secret"
+    )
+
     @Test func parsesCloudCodeModelsAndHandlesProto3OmittedZeroFraction() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let fiveHourReset = now.addingTimeInterval(3600).ISO8601Format()
@@ -173,5 +201,179 @@ struct AntigravityCloudQuotaTests {
             ]
         )
         #expect(envLoaded == AntigravityOAuthConfig(clientId: "env-id", clientSecret: "env-secret"))
+    }
+
+    @Test func parseQuotaSummaryNormalizesWindowsAndRestoresProto3ZeroFractions() throws {
+        let payload: [String: Any] = [
+            "groups": [
+                [
+                    "displayName": "Gemini",
+                    "buckets": [
+                        ["bucketId": "gemini-5h", "window": "FIVE_HOUR", "remainingFraction": 0.45, "resetTime": "2026-12-06T12:00:00Z"],
+                        // Proto3 omits zero-valued remainingFraction when resetTime is present.
+                        ["bucketId": "gemini-weekly", "window": "WEEKLY", "resetTime": "2026-12-12T00:00:00Z"],
+                    ],
+                ],
+                [
+                    "displayName": "Ignored Empty",
+                    "buckets": [
+                        ["displayName": "missing everything"],
+                    ],
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let groups = try #require(AntigravityCloudQuotaClient.parseQuotaSummary(data))
+        #expect(groups.count == 1)
+        let gemini = try #require(groups.first)
+        #expect(gemini.id == "gemini")
+        #expect(gemini.displayBuckets.map(\.windowLabel) == ["5h", "7d"])
+        #expect(gemini.displayBuckets.map(\.remaining) == [45, 0])
+    }
+
+    @Test func cloudClientUsesDailyThenSandboxWithHeadersRetries401AndIsolates3P() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_524_800)
+        let recorder = RecordedRequests()
+
+        let client = AntigravityCloudQuotaClient { request in
+            await recorder.append(request)
+            let url = request.url!
+            let host = url.host ?? ""
+            let path = url.path
+            let auth = request.value(forHTTPHeaderField: "Authorization")
+
+            if host == "oauth2.googleapis.com" {
+                return try jsonResponse(url, status: 200, object: [
+                    "access_token": "fresh-token",
+                    "expires_in": 3600,
+                ])
+            }
+            if auth == "Bearer stale-token" {
+                return try jsonResponse(url, status: 401, object: ["error": "unauthorized"])
+            }
+            if path.contains("loadCodeAssist") {
+                if host == "daily-cloudcode-pa.googleapis.com" {
+                    return try jsonResponse(url, status: 500, object: ["error": "transient"])
+                }
+                return try jsonResponse(url, status: 200, object: [
+                    "cloudaicompanionProject": "proj-123",
+                    "paidTier": ["id": "g1-pro-tier", "name": "PRO"],
+                ])
+            }
+            if path.contains("fetchAvailableModels") {
+                if host == "daily-cloudcode-pa.googleapis.com" {
+                    return try jsonResponse(url, status: 429, object: ["error": "rate_limited"])
+                }
+                return try jsonResponse(url, status: 200, object: [
+                    "models": [
+                        "gemini-4-neon": [
+                            "displayName": "Gemini 4 Neon",
+                            "quotaInfo": ["remainingFraction": 0.91, "resetTime": now.addingTimeInterval(3600).ISO8601Format()],
+                        ],
+                    ],
+                ])
+            }
+            if path.contains("retrieveUserQuotaSummary") {
+                return try jsonResponse(url, status: 200, object: [
+                    "groups": [
+                        [
+                            "displayName": "Gemini",
+                            "buckets": [
+                                ["bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.88, "resetTime": now.addingTimeInterval(3600).ISO8601Format()],
+                                ["bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.64, "resetTime": now.addingTimeInterval(400_000).ISO8601Format()],
+                            ],
+                        ],
+                        [
+                            "displayName": "Claude / GPT",
+                            "buckets": [
+                                ["bucketId": "3p-5h", "window": "5h", "remainingFraction": 1.0],
+                            ],
+                        ],
+                    ],
+                ])
+            }
+            Issue.record("Unexpected URL: \(url)")
+            return try jsonResponse(url, status: 404, object: [:])
+        }
+
+        let creds = AntigravityCredentials(
+            email: "user@example.test",
+            accessToken: "stale-token",
+            refreshToken: "1//ref-token",
+            idToken: "",
+            accessTokenExpiresAt: now.addingTimeInterval(3600),
+            projectId: nil,
+            tokenExpired: false
+        )
+        let response = try await client.fetchQuota(credentials: creds, config: Self.testOAuthConfig, sampled: now)
+        #expect(response.accessToken == "fresh-token")
+        #expect(response.projectId == "proj-123")
+        #expect(response.observation.quota.plan == .pro)
+        // 3P group should be stripped because fetchAvailableModels returned no Claude/GPT models.
+        #expect(response.observation.quota.groups?.map(\.id) == ["gemini"])
+        let gemini = try #require(response.observation.quota.groups?.first)
+        #expect(gemini.displayBuckets.compactMap(\.remaining) == [88, 64])
+
+        let entries = await recorder.entries
+        let tokenCalls = entries.filter { $0.url.host == "oauth2.googleapis.com" }
+        #expect(tokenCalls.count == 1)
+        #expect(tokenCalls.first?.userAgent == AntigravityOAuthManager.oauthUserAgent)
+
+        let cloudCalls = entries.filter { $0.url.host != "oauth2.googleapis.com" }
+        #expect(cloudCalls.allSatisfy { $0.userAgent?.hasPrefix("antigravity/hub/") == true })
+        let modelAndSummaryHosts = cloudCalls
+            .filter { $0.url.path.contains("fetchAvailableModels") || $0.url.path.contains("retrieveUserQuotaSummary") }
+            .compactMap(\.url.host)
+        #expect(!modelAndSummaryHosts.contains("cloudcode-pa.googleapis.com"))
+        #expect(modelAndSummaryHosts.contains("daily-cloudcode-pa.googleapis.com"))
+        #expect(modelAndSummaryHosts.contains("daily-cloudcode-pa.sandbox.googleapis.com"))
+    }
+
+    @Test func cloudClientFallsBackToModelGroupsWhenSummaryUnavailableAndDetects403Forbidden() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_524_800)
+
+        let fallbackClient = AntigravityCloudQuotaClient { request in
+            let url = request.url!
+            if url.path.contains("loadCodeAssist") {
+                return try jsonResponse(url, status: 200, object: [:])
+            }
+            if url.path.contains("fetchAvailableModels") {
+                return try jsonResponse(url, status: 200, object: [
+                    "models": [
+                        "gemini-4-neon": [
+                            "displayName": "Gemini 4 Neon",
+                            "quotaInfo": ["remainingFraction": 0.55, "resetTime": now.addingTimeInterval(3600).ISO8601Format()],
+                        ],
+                    ],
+                ])
+            }
+            return try jsonResponse(url, status: 503, object: ["error": "unavailable"])
+        }
+        let creds = AntigravityCredentials(
+            email: "user@example.test",
+            accessToken: "ok-token",
+            refreshToken: "1//ref-token",
+            idToken: "",
+            accessTokenExpiresAt: now.addingTimeInterval(3600),
+            projectId: nil,
+            tokenExpired: false
+        )
+        let fallbackResponse = try await fallbackClient.fetchQuota(credentials: creds, config: Self.testOAuthConfig, sampled: now)
+        #expect(fallbackResponse.observation.quota.plan == .free)
+        let fallbackRemaining = try #require(fallbackResponse.observation.quota.groups?.first?.buckets.first?.remaining)
+        #expect(abs(fallbackRemaining - 55) < 0.001)
+
+        let forbiddenClient = AntigravityCloudQuotaClient { request in
+            let url = request.url!
+            if url.path.contains("loadCodeAssist") {
+                return try jsonResponse(url, status: 200, object: [:])
+            }
+            if url.path.contains("fetchAvailableModels") {
+                return try jsonResponse(url, status: 200, object: ["models": [:]])
+            }
+            return try jsonResponse(url, status: 403, object: ["error": ["status": "PERMISSION_DENIED", "message": "VALIDATION_REQUIRED"]])
+        }
+        let forbiddenResponse = try await forbiddenClient.fetchQuota(credentials: creds, config: Self.testOAuthConfig, sampled: now)
+        #expect(forbiddenResponse.observation.quota.isForbidden == true)
     }
 }

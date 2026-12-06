@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import QuartzCore
 import OSLog
 import UserNotifications
@@ -23,6 +24,11 @@ struct codexBarApp: App {
             return
         }
         #endif
+
+        CallbackApplicationDelegate.installTerminationHandler()
+        Task.detached(priority: .utility) {
+            OfficialUsageCommand.reapOrphanedSampleProcesses()
+        }
 
         TokenStore.shared.startMonitoringActiveAuthFile()
         // App 级后台续期，脱离菜单 View 生命周期（菜单关闭时 View 不存在，其内 Timer 不跑）
@@ -60,6 +66,20 @@ struct codexBarApp: App {
 
 @MainActor
 private final class CallbackApplicationDelegate: NSObject, NSApplicationDelegate {
+    private static var terminationSignalSource: DispatchSourceSignal?
+
+    static func installTerminationHandler() {
+        guard terminationSignalSource == nil else { return }
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+        source.setEventHandler {
+            OfficialUsageCommand.terminateActiveProcesses(markTerminating: true)
+            Darwin._exit(0)
+        }
+        source.resume()
+        terminationSignalSource = source
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         if let route = urls.first(where: {
             $0.scheme == "codexappbar" && $0.host == "notification"
@@ -74,6 +94,7 @@ private final class CallbackApplicationDelegate: NSObject, NSApplicationDelegate
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        OfficialUsageCommand.terminateActiveProcesses(markTerminating: true)
         NotificationBridge.shared.stop()
     }
 }

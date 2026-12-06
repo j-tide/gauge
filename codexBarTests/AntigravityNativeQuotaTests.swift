@@ -35,6 +35,53 @@ struct AntigravityNativeQuotaTests {
         #expect(try AntigravityNativeQuota.statusLine(data, sampled: .now).quota.hasReadings)
     }
 
+    @Test func terminateActiveProcessesKillsInFlightTrappingChild() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pidFile = folder.appendingPathComponent("child.pid")
+        let program = folder.appendingPathComponent("agy-hang-fixture")
+        try """
+        #!/bin/sh
+        trap '' HUP TERM
+        printf '%s' "$$" > "\(pidFile.path)"
+        exec /bin/sleep 30
+        """.write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+
+        let task = Task {
+            try await OfficialUsageCommand.run(program: program, statusLineExecutable: nil)
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        var childPID: pid_t?
+        while ContinuousClock.now < deadline {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+               let parsed = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+               parsed > 0 {
+                childPID = parsed
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let pid = try #require(childPID)
+        #expect(kill(pid, 0) == 0)
+
+        OfficialUsageCommand.terminateActiveProcesses()
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+        _ = await task.result
+    }
+
+    @Test func orphanSampleCommandArgsMatcherIdentifiesOnlyQuotaSampleProcesses() {
+        let sampleArgs = Data("/opt/homebrew/bin/agy\0--settings\0{\"statusLine\":{\"command\":\"'/Applications/Gauge.app/Contents/MacOS/codexAppBar' '--antigravity-quota-sample' 'codexbar-usage-1234'\"}}\0".utf8)
+        #expect(OfficialUsageCommand.isOrphanSampleCommandArgs(sampleArgs))
+
+        let normalCLI = Data("/opt/homebrew/bin/agy\0--print\0hello\0".utf8)
+        #expect(!OfficialUsageCommand.isOrphanSampleCommandArgs(normalCLI))
+
+        let missingUsageDir = Data("/opt/homebrew/bin/agy\0--antigravity-quota-sample\0".utf8)
+        #expect(!OfficialUsageCommand.isOrphanSampleCommandArgs(missingUsageDir))
+    }
+
     @Test func aSignedInStatusLineCanIdentifyTheAccountBeforeQuotasArrive() throws {
         let sample = Data(#"{"email":" User@Example.test ","agent_state":"idle"}"#.utf8)
         let projected = try AntigravityNativeQuota.projectStatusLine(sample)

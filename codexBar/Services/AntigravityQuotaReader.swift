@@ -46,6 +46,81 @@ actor AntigravityQuotaReader: AntigravityQuotaSource {
 nonisolated enum OfficialUsageCommand {
     private static let programCacheLock = NSLock()
     private static var cachedProgram: URL?
+    private static let activeLock = NSLock()
+    private static var activeProcesses: [pid_t: Process] = [:]
+    private static var isTerminating = false
+
+    static func terminateActiveProcesses(markTerminating: Bool = false) {
+        let processes = activeLock.withLock {
+            if markTerminating { isTerminating = true }
+            return Array(activeProcesses.values)
+        }
+        for process in processes where process.isRunning {
+            process.terminate()
+        }
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while processes.contains(where: \.isRunning), ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        for process in processes where process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+        }
+        let killDeadline = ContinuousClock.now + .milliseconds(200)
+        while processes.contains(where: \.isRunning), ContinuousClock.now < killDeadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
+    static func isOrphanSampleCommandArgs(_ raw: Data) -> Bool {
+        raw.range(of: Data(AntigravityQuotaCapture.argument.utf8)) != nil
+            && raw.range(of: Data("codexbar-usage-".utf8)) != nil
+    }
+
+    static func reapOrphanedSampleProcesses() {
+        let initialCount = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
+        guard initialCount > 0 else { return }
+        var pids = [pid_t](repeating: 0, count: Int(initialCount) + 64)
+        let byteCount = pids.withUnsafeMutableBytes {
+            proc_listpids(UInt32(PROC_ALL_PIDS), 0, $0.baseAddress, Int32($0.count))
+        }
+        guard byteCount > 0 else { return }
+        let count = Int(byteCount) / MemoryLayout<pid_t>.stride
+        let selfPID = getpid()
+        let uid = getuid()
+        var matched: [pid_t] = []
+
+        for pid in pids.prefix(count) where pid > 0 && pid != selfPID {
+            var info = proc_bsdinfo()
+            let infoSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, infoSize) == infoSize,
+                  info.pbi_uid == uid, info.pbi_ppid == 1 else { continue }
+            var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+            var size = 0
+            guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > 0 else { continue }
+            var buffer = Data(count: size)
+            let readOK = buffer.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return false }
+                return sysctl(&mib, UInt32(mib.count), base, &size, nil, 0) == 0
+            }
+            guard readOK, size > 0 else { continue }
+            if isOrphanSampleCommandArgs(buffer.prefix(size)) {
+                matched.append(pid)
+            }
+        }
+
+        guard !matched.isEmpty else { return }
+        for pid in matched {
+            kill(pid, SIGTERM)
+        }
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while ContinuousClock.now < deadline,
+              matched.contains(where: { kill($0, 0) == 0 || errno == EPERM }) {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        for pid in matched where kill(pid, 0) == 0 {
+            kill(pid, SIGKILL)
+        }
+    }
 
     private static func resolveProgram() throws -> URL {
         let files = FileManager.default
@@ -138,9 +213,15 @@ nonisolated enum OfficialUsageCommand {
             process.standardError = childTerminal
             let finished = DispatchSemaphore(value: 0)
             process.terminationHandler = { _ in finished.signal() }
-            try lock.withLock {
-                if cancelled { throw CancellationError() }
-                try process.run()
+            let launchedPID: pid_t = try OfficialUsageCommand.activeLock.withLock {
+                if OfficialUsageCommand.isTerminating { throw CancellationError() }
+                try lock.withLock {
+                    if cancelled { throw CancellationError() }
+                    try process.run()
+                }
+                let pid = process.processIdentifier
+                OfficialUsageCommand.activeProcesses[pid] = process
+                return pid
             }
             defer {
                 // Close the PTY before waiting, then reap the child before returning its sample.
@@ -152,6 +233,9 @@ nonisolated enum OfficialUsageCommand {
                     }
                 }
                 process.waitUntilExit()
+                OfficialUsageCommand.activeLock.withLock {
+                    _ = OfficialUsageCommand.activeProcesses.removeValue(forKey: launchedPID)
+                }
             }
             try childTerminal.close()
             let deadline = ContinuousClock.now.advanced(by: .seconds(statusLine ? 9 : 15))

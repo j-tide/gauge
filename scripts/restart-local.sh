@@ -157,7 +157,10 @@ run_app() {
 
   if [[ "$SKIP_KILL" == "0" ]]; then
     pkill -x "$PROCESS_NAME" || true
-    sleep 0.5
+    for _ in $(seq 1 20); do
+      pgrep -x "$PROCESS_NAME" >/dev/null || break
+      sleep 0.1
+    done
     pkill -x "$HELPER_PROCESS_NAME" || true
   fi
 

@@ -133,10 +133,18 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
     }
 
     private func observeRunningSettings(_ app: NSRunningApplication) async throws -> AntigravitySessionEvidence {
-        let initial = try read(app)
+        let initial = try await hydratedFrame(app)
         let evidence = initial.view.observedSession
         guard evidence == .unavailable, !initial.view.isSettings else { return evidence }
         return try await withRunningSettings(app, from: initial) { $0.view.observedSession } ?? .unavailable
+    }
+
+    private func hydratedFrame(_ app: NSRunningApplication) async throws -> Frame {
+        let frame = try read(app)
+        if frame.view.observedSession == .unavailable, !frame.view.isSettings, frame.view.items.count <= 2 {
+            return try await wait(app) { $0.items.count > 2 || $0.isSettings || $0.observedSession != .unavailable }
+        }
+        return frame
     }
 
     private func withRunningSettings<Result>(
@@ -338,7 +346,7 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
 
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
         guard let app = try await desktop(open: false) else { return .init(session: .unavailable) }
-        let initial = try read(app)
+        let initial = try await hydratedFrame(app)
         let evidence = initial.view.observedSession
         guard evidence != .signedOut, evidence != .authorizationCode else { return .init(session: evidence) }
         return try await withRunningSettings(app, from: initial) { settings in
@@ -357,7 +365,7 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
                     AXUIElementPerformAction(initial.elements[restore], kAXPressAction as CFString)
                 }
             }
-            let page = try await wait(app) { screen in
+            let page = try await wait(app, attempts: 24) { screen in
                 screen.modelQuotaVisible && screen.items.contains { $0.labels.contains { $0.contains("%") } }
             }
             let current = page.view.observedSession
@@ -428,9 +436,9 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
         return try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    private func wait(_ application: NSRunningApplication, until predicate: (AntigravityScreen) -> Bool) async throws -> Frame {
+    private func wait(_ application: NSRunningApplication, attempts: Int = 12, until predicate: (AntigravityScreen) -> Bool) async throws -> Frame {
         var frame = try read(application)
-        for _ in 0..<12 where !predicate(frame.view) {
+        for _ in 0..<attempts where !predicate(frame.view) {
             try await Task.sleep(for: .milliseconds(150))
             frame = try read(application)
         }

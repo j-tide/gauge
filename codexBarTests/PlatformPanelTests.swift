@@ -53,10 +53,19 @@ struct PlatformPanelTests {
         let host = NSHostingView(rootView: content(platform: .antigravity, reduceMotion: true))
         let bounds = NSRect(x: 0, y: 0, width: PopupLayout.columnWidth, height: 190)
         let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
-        let targetWidth = try greenBarWidth(in: host)
+        // The card is inside a scroll view and lazy grid. Give AppKit time to
+        // draw the reduced-motion reference before measuring its final width.
+        let clock = ContinuousClock()
+        let referenceDeadline = clock.now + .seconds(2)
+        var targetWidth = try greenBarWidth(in: host)
+        while targetWidth <= 40, clock.now < referenceDeadline {
+            try await Task.sleep(for: .milliseconds(35))
+            targetWidth = try greenBarWidth(in: host)
+        }
         try #require(targetWidth > 40)
 
         host.rootView = content(platform: .codex)
@@ -64,7 +73,6 @@ struct PlatformPanelTests {
         host.rootView = content(platform: .antigravity)
         #expect(try greenBarWidth(in: host) < targetWidth / 4)
 
-        let clock = ContinuousClock()
         let deadline = clock.now + .seconds(4)
         var width = 0
         var sawPartialFill = false
@@ -85,10 +93,10 @@ struct PlatformPanelTests {
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
             var run = 0
             for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
-                // The quota row uses a translucent fill, composited over the white fixture.
+                // The green fill is translucent over the active card’s blue tint.
                 if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
                    color.greenComponent > color.redComponent + 0.06,
-                   color.greenComponent > color.blueComponent + 0.025 {
+                   color.greenComponent > color.blueComponent {
                     run += 2
                     longest = max(longest, run)
                 } else {

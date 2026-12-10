@@ -1,12 +1,11 @@
-import Darwin
 import Foundation
 import Testing
 @testable import codexAppBar
 
 struct AntigravityNativeQuotaTests {
-    @Test func startupUsesConfirmedDesktopGeminiQuotaBeforeCLI() async throws {
+    @Test func startupUsesConfirmedDesktopGeminiQuota() async throws {
         let identity = try #require(AntigravityLoginIdentity("desktop@example.test"))
-        let reader = AntigravityQuotaReader(execute: { throw AntigravityQuotaReadError.missingCLI })
+        let reader = AntigravityQuotaReader()
         let sample = try await reader.readStartupQuota(expected: identity, desktopLabels: [
             "Gemini Models", "Weekly Limit Remaining 62%", "Five Hour Limit Remaining 0%",
         ])
@@ -14,86 +13,6 @@ struct AntigravityNativeQuotaTests {
         #expect(sample.quota.groups?.first?.displayBuckets.map(\.remaining) == [0, 62])
     }
 
-    @Test func statusLineQueryWaitsForTheChildToExitBeforeReturning() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let program = folder.appendingPathComponent("agy-fixture")
-        try """
-        #!/bin/sh
-        trap '' HUP TERM
-        printf '{"email":"cli@example.test","plan_tier":"Pro","quota":{"gemini-5h":{"remaining_fraction":0.7}},"pid":%s}' "$$" > status-line.json
-        exec /bin/sleep 30
-        """.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-
-        let data = try await OfficialUsageCommand.run(program: program, statusLineExecutable: program)
-        struct Sample: Decodable { let pid: pid_t }
-        let sample = try JSONDecoder().decode(Sample.self, from: data)
-        let exited = kill(sample.pid, 0) == -1 && errno == ESRCH
-        #expect(exited)
-        #expect(try AntigravityNativeQuota.statusLine(data, sampled: .now).quota.hasReadings)
-    }
-
-    @Test func terminateActiveProcessesKillsInFlightTrappingChild() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let pidFile = folder.appendingPathComponent("child.pid")
-        let program = folder.appendingPathComponent("agy-hang-fixture")
-        try """
-        #!/bin/sh
-        trap '' HUP TERM
-        printf '%s' "$$" > "\(pidFile.path)"
-        exec /bin/sleep 30
-        """.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-
-        let task = Task {
-            try await OfficialUsageCommand.run(program: program, statusLineExecutable: nil)
-        }
-        let deadline = ContinuousClock.now + .seconds(3)
-        var childPID: pid_t?
-        while ContinuousClock.now < deadline {
-            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
-               let parsed = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-               parsed > 0 {
-                childPID = parsed
-                break
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let pid = try #require(childPID)
-        #expect(kill(pid, 0) == 0)
-
-        OfficialUsageCommand.terminateActiveProcesses()
-        #expect(kill(pid, 0) == -1 && errno == ESRCH)
-        _ = await task.result
-    }
-
-    @Test func orphanSampleCommandArgsMatcherIdentifiesOnlyQuotaSampleProcesses() {
-        let sampleArgs = Data("/opt/homebrew/bin/agy\0--settings\0{\"statusLine\":{\"command\":\"'/Applications/Gauge.app/Contents/MacOS/codexAppBar' '--antigravity-quota-sample' 'codexbar-usage-1234'\"}}\0".utf8)
-        #expect(OfficialUsageCommand.isOrphanSampleCommandArgs(sampleArgs))
-
-        let normalCLI = Data("/opt/homebrew/bin/agy\0--print\0hello\0".utf8)
-        #expect(!OfficialUsageCommand.isOrphanSampleCommandArgs(normalCLI))
-
-        let missingUsageDir = Data("/opt/homebrew/bin/agy\0--antigravity-quota-sample\0".utf8)
-        #expect(!OfficialUsageCommand.isOrphanSampleCommandArgs(missingUsageDir))
-    }
-
-    @Test func aSignedInStatusLineCanIdentifyTheAccountBeforeQuotasArrive() throws {
-        let sample = Data(#"{"email":" User@Example.test ","agent_state":"idle"}"#.utf8)
-        let projected = try AntigravityNativeQuota.projectStatusLine(sample)
-        let status = try AntigravityNativeQuota.statusLine(projected, sampled: .now)
-        #expect(status.email == "user@example.test" && !status.quota.hasReadings)
-        let welcome = Data(#"{"email":"actual@example.test","agent_state":"initializing","quota":{"gemini-5h":{"remaining_fraction":0.9}}}"#.utf8)
-        #expect(try AntigravityNativeQuota.statusLine(AntigravityNativeQuota.projectStatusLine(welcome), sampled: .now).email == "actual@example.test")
-        for phase in ["authenticating", "initializing"] {
-            let transient = Data(#"{"email":"old@example.test","agent_state":"\#(phase)"}"#.utf8)
-            #expect(throws: AntigravityQuotaReadError.unavailable) { try AntigravityNativeQuota.projectStatusLine(transient) }
-        }
-    }
     let now = Date(timeIntervalSince1970: 1_796_170_800)
     @Test func decodesOfficialStatusLineWithAccountAndIndependentBuckets() throws {
         let input = Data(#"{"email":"Work@Example.test","plan_tier":"Pro","quota":{"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-12-06T07:50:32Z"},"gemini-5h":{"remaining_fraction":0,"reset_in_seconds":3600},"3p-weekly":{"remaining_amount":230},"other-weekly":{"disabled":true,"remaining_fraction":0.1}}}"#.utf8)
@@ -174,5 +93,58 @@ struct AntigravityNativeQuotaTests {
         #expect(groups[0].buckets[1].resetDate == (try Date("2026-12-05T12:26:01Z", strategy: .iso8601)))
         #expect(groups[1].buckets.map(\.remaining) == [100, 100])
         #expect(groups[1].buckets.allSatisfy { $0.resetDate == nil })
+    }
+}
+
+nonisolated extension AntigravityNativeQuota {
+    private struct Status: Codable {
+        struct Bucket: Codable {
+            let remaining_fraction: Double?
+            let reset_time: String?
+            let reset_in_seconds: Double?
+            let disabled: Bool?
+        }
+        let email: String?
+        let quota: [String: Bucket]?
+        let plan_tier: String?
+        var agent_state: String?
+
+        var signedInIdentity: AntigravityLoginIdentity? {
+            // A fresh TUI can stay on its welcome screen ("initializing") after account quotas arrive.
+            guard agent_state != "authenticating", agent_state != "initializing" || quota?.isEmpty == false,
+                  let email else { return nil }
+            return AntigravityLoginIdentity(email)
+        }
+    }
+
+    static func statusLine(_ data: Data, sampled: Date, expected: String? = nil) throws -> AntigravityQuotaObservation {
+        let report = try JSONDecoder().decode(Status.self, from: data)
+        guard let email = report.signedInIdentity?.email else { throw AntigravityQuotaReadError.unavailable }
+        if let expected, expected.lowercased() != email { throw AntigravityQuotaReadError.mismatchedAccount }
+        var names: [String: String] = [:]
+        var groups: [String: [AntigravityQuota.Bucket]] = [:]
+        let quota = report.quota ?? [:]
+        for key in quota.keys.sorted() {
+            guard let value = quota[key], value.disabled != true else { continue }
+            let parts = key.lowercased().split(separator: "-")
+            guard parts.count >= 2, let suffix = parts.last else { continue }
+            let window: String
+            switch suffix { case "weekly", "7d": window = "weekly"; case "5h", "fivehour": window = "5h"; default: continue }
+            let group = parts.dropLast().joined(separator: "-")
+            let name: String
+            switch group { case "gemini": name = "Gemini"; case "3p": name = "Claude / GPT"; default: name = group }
+            let fraction = value.remaining_fraction.flatMap { (0...1).contains($0) ? $0 : nil }
+            let relative = value.reset_in_seconds.flatMap { $0.isFinite && $0 >= 0 && $0 < 366 * 86400 ? sampled.addingTimeInterval($0) : nil }
+            let reset = AntigravityQuota.parseResetDate(value.reset_time) ?? relative
+            names[group] = name
+            groups[group, default: []].append(.init(id: "\(group)-\(window)", window: window,
+                                                   remainingFraction: fraction, resetTime: reset?.ISO8601Format()))
+        }
+        let sorted = groups.keys.sorted { ($0 == "gemini" ? "" : $0) < ($1 == "gemini" ? "" : $1) }
+        let values = sorted.map { key in
+            let buckets = groups[key, default: []].sorted { $0.window == "5h" && $1.window != "5h" }
+            return AntigravityQuota.Group(displayName: names[key] ?? key, buckets: buckets)
+        }
+        return observation(email: email, groups: values, plan: report.plan_tier, date: sampled)
     }
 }

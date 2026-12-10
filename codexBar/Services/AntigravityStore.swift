@@ -416,7 +416,7 @@ final class AntigravityStore: ObservableObject {
         return (result.verifiedCount, tokens.count - result.verifiedCount)
     }
 
-    enum DesktopRefreshMode { case passive, onCLIFailure, open }
+    enum DesktopRefreshMode { case passive, openIfUnavailable, open }
 
     func refreshAccount(_ identity: AntigravityLoginIdentity) async {
         guard !refreshingAccounts.contains(identity.email) else { return }
@@ -511,14 +511,14 @@ final class AntigravityStore: ObservableObject {
             return
         }
 
-        var cliFailure: Error?
+        var passiveFailure: Error?
         var refreshedViaDesktop: AntigravityLoginIdentity?
         var shouldRunDesktopStep = true
 
         while stillValid() && shouldRunDesktopStep {
             shouldRunDesktopStep = false
-            let openDesktop = desktopMode == .open || cliFailure != nil
-                || (desktopMode == .onCLIFailure && desktopVerification == .pendingSwitch)
+            let openDesktop = desktopMode == .open || passiveFailure != nil
+                || (desktopMode == .openIfUnavailable && desktopVerification == .pendingSwitch)
             let evidence: AntigravitySessionEvidence
             var desktopFailure: Error?
             let observationMode: AntigravityDesktopObservationMode = if openDesktop {
@@ -549,15 +549,15 @@ final class AntigravityStore: ObservableObject {
                 if let desktopIdentity {
                     try accept(desktopIdentity)
                     if let expectedAccount, expectedAccount != desktopIdentity { throw AntigravityQuotaReadError.mismatchedAccount }
-                } else if let cliFailure {
-                    throw cliFailure
+                } else if let passiveFailure {
+                    throw passiveFailure
                 }
                 let snapshot: AntigravityQuotaObservation
                 do {
                     snapshot = try await quotaSource.read(expected: desktopIdentity, openDesktop: openDesktop && desktopIdentity != nil)
-                } catch where desktopMode == .onCLIFailure && !openDesktop && desktopFailure == nil && !(error is CancellationError) {
+                } catch where desktopMode == .openIfUnavailable && !openDesktop && desktopFailure == nil && !(error is CancellationError) {
                     // Retry once from the official window within the same account read.
-                    cliFailure = error
+                    passiveFailure = error
                     shouldRunDesktopStep = true
                     continue
                 }
@@ -584,9 +584,7 @@ final class AntigravityStore: ObservableObject {
                     verifiedAt = nil
                     desktopProblem = desktopFailure.map(DesktopProblem.init)
                 }
-                let quotaError = error as? AntigravityQuotaReadError == .needsLogin && hasConfirmedDesktop
-                    ? AntigravityQuotaReadError.unavailable : error
-                quotaProblem = desktopProblem == nil ? quotaError.localizedDescription : nil
+                quotaProblem = desktopProblem == nil ? error.localizedDescription : nil
             }
         }
 

@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Darwin
 import QuartzCore
 import OSLog
 import UserNotifications
@@ -10,11 +9,6 @@ import SwiftUI
 struct codexBarApp: App {
     @NSApplicationDelegateAdaptor(CallbackApplicationDelegate.self) private var applicationDelegate
     init() {
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.count == 3, arguments[1] == AntigravityQuotaCapture.argument {
-            do { try AntigravityQuotaCapture.receive(directoryName: arguments[2]); exit(0) }
-            catch { exit(1) }
-        }
         // 单元测试会把测试包注入应用进程；此时禁止启动真实刷新、hooks 和更新任务。
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
 
@@ -24,11 +18,6 @@ struct codexBarApp: App {
             return
         }
         #endif
-
-        CallbackApplicationDelegate.installTerminationHandler()
-        Task.detached(priority: .utility) {
-            OfficialUsageCommand.reapOrphanedSampleProcesses()
-        }
 
         TokenStore.shared.startMonitoringActiveAuthFile()
         // App 级后台续期，脱离菜单 View 生命周期（菜单关闭时 View 不存在，其内 Timer 不跑）
@@ -66,20 +55,6 @@ struct codexBarApp: App {
 
 @MainActor
 private final class CallbackApplicationDelegate: NSObject, NSApplicationDelegate {
-    private static var terminationSignalSource: DispatchSourceSignal?
-
-    static func installTerminationHandler() {
-        guard terminationSignalSource == nil else { return }
-        signal(SIGTERM, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
-        source.setEventHandler {
-            OfficialUsageCommand.terminateActiveProcesses(markTerminating: true)
-            Darwin._exit(0)
-        }
-        source.resume()
-        terminationSignalSource = source
-    }
-
     func application(_ application: NSApplication, open urls: [URL]) {
         if let route = urls.first(where: {
             $0.scheme == "codexappbar" && $0.host == "notification"
@@ -94,7 +69,6 @@ private final class CallbackApplicationDelegate: NSObject, NSApplicationDelegate
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        OfficialUsageCommand.terminateActiveProcesses(markTerminating: true)
         NotificationBridge.shared.stop()
     }
 }
@@ -336,7 +310,7 @@ private final class AppStatusBarController: NSObject {
                 }
             }()
             async let antigravityRefresh: Void = AntigravityStore.shared.refresh(
-                force: true, desktopMode: viewingAntigravity ? .onCLIFailure : .passive, discoverIfEmpty: viewingAntigravity)
+                force: true, desktopMode: viewingAntigravity ? .openIfUnavailable : .passive, discoverIfEmpty: viewingAntigravity)
             await RefreshService.shared.refreshExpiring(store: store)
             await WhamService.shared.refreshAll(store: store)
             _ = await (radarRefresh, geminiRefresh, antigravityRefresh)

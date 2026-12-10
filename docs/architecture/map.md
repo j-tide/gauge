@@ -11,7 +11,7 @@ flowchart TD
   Codex --> Auth[账号池 / 活跃登录 / HTTP / rollout 额度快照]
   Panel --> AG[AntigravityStore]
   Timer --> AG
-  AG --> Native[账号库 / 凭证库 / 云额度 / CLI / 桌面 AX]
+  AG --> Native[账号库 / 凭证库 / 云额度 / 桌面 AX]
   Panel --> Tasks[TaskCenterService / AntigravityTaskCenter]
   Tasks --> Inputs[TaskActivityRepository / CodexStatsDB / 桌面会话索引]
   Hook[Python hook] --> Files[版本化会话记录与旧单文件]

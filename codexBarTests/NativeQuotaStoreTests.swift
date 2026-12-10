@@ -4,10 +4,10 @@ import SwiftUI
 import Testing
 @testable import codexAppBar
 
-private actor NativeQuotaFixture: AntigravityQuotaSource {
+actor NativeQuotaFixture: AntigravityQuotaSource {
     var response: AntigravityQuotaObservation
     var failure = false
-    private var cliUnavailable = false
+    private var passiveUnavailable = false
     private(set) var desktopReads: [Bool] = []
     private(set) var startupAccounts: [AntigravityLoginIdentity] = []
     var delayed = false
@@ -19,7 +19,7 @@ private actor NativeQuotaFixture: AntigravityQuotaSource {
     func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
         started = true
         desktopReads.append(openDesktop)
-        if cliUnavailable && !openDesktop { throw AntigravityQuotaReadError.missingCLI }
+        if passiveUnavailable && !openDesktop { throw AntigravityQuotaReadError.unavailable }
         if failure { throw AntigravityQuotaReadError.timedOut }
         if delayed { return try await withCheckedThrowingContinuation { continuation = $0 } }
         return response
@@ -30,7 +30,7 @@ private actor NativeQuotaFixture: AntigravityQuotaSource {
     }
     func delay() { delayed = true }
     func fail() { failure = true }
-    func removeCLI() { cliUnavailable = true }
+    func disablePassiveRead() { passiveUnavailable = true }
     func switchTo(_ email: String) throws {
         response = try AntigravityNativeQuota.statusLine(Data(#"{"email":"\#(email)","quota":{"gemini-weekly":{"remaining_fraction":0.64}}}"#.utf8), sampled: .now)
     }
@@ -73,7 +73,7 @@ struct NativeQuotaStoreTests {
         #expect(library.entries.first { $0.identity == previous }?.quota == cache)
     }
 
-    @Test func startupDoesNotReadCLIWithoutDesktopConfirmation() async throws {
+    @Test func startupDoesNotReadQuotaWithoutDesktopConfirmation() async throws {
         let library = AntigravityAccountLibrary(file: nil)
         let cached = try #require(AntigravityLoginIdentity("previous@example.test"))
         try library.remember(cached, at: .now)
@@ -145,7 +145,7 @@ struct NativeQuotaStoreTests {
         await store.switchAccount(to: id)
         #expect(store.currentAccount == nil && store.problem != nil)
         await desktop.setWhenOpened(.signedIn(id))
-        await store.refresh(force: true, desktopMode: .onCLIFailure)
+        await store.refresh(force: true, desktopMode: .openIfUnavailable)
 
         #expect(store.currentAccount?.identity == id)
         #expect(store.currentAccount?.quota != nil)
@@ -153,14 +153,14 @@ struct NativeQuotaStoreTests {
         #expect(await source.desktopReads == [true])
     }
 
-    @Test func manualRefreshCanDiscoverTheAccountThroughAClosedDesktopWhenCLIIsMissing() async throws {
+    @Test func manualRefreshCanDiscoverTheAccountThroughAClosedDesktopWhenPassiveQuotaIsUnavailable() async throws {
         let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable, whenOpened: .signedIn(id))
         let source = try NativeQuotaFixture(email: id.email)
-        await source.removeCLI()
+        await source.disablePassiveRead()
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
 
-        await store.refresh(force: true, desktopMode: .onCLIFailure, discoverIfEmpty: true)
+        await store.refresh(force: true, desktopMode: .openIfUnavailable, discoverIfEmpty: true)
 
         #expect(store.currentAccount?.identity == id && store.accounts.count == 1)
         #expect(store.currentAccount?.quota?.groups?.first?.buckets.first?.remaining == 80)
@@ -174,25 +174,25 @@ struct NativeQuotaStoreTests {
         let source = try NativeQuotaFixture(email: id.email)
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
 
-        await store.refresh(force: true, desktopMode: .onCLIFailure)
+        await store.refresh(force: true, desktopMode: .openIfUnavailable)
         #expect(store.currentAccount == nil)
         #expect(store.accounts.first { $0.identity == id }?.quota?.groups?.first?.buckets.first?.remaining == 80)
-        await source.removeCLI()
+        await source.disablePassiveRead()
         await store.refresh(force: true)
         #expect(store.currentAccount == nil && store.accounts.count == 1)
         #expect(await desktop.observations == [false, false])
         #expect(await source.desktopReads == [false, false])
     }
 
-    @Test func anUnconfirmedDesktopDoesNotRetryTheCLIOrGuessAnAccount() async throws {
+    @Test func anUnconfirmedDesktopDoesNotRetryThePassiveReadOrGuessAnAccount() async throws {
         let desktop = TestAntigravityDesktop(.unavailable)
         let source = try NativeQuotaFixture(email: "unused@example.test")
-        await source.removeCLI()
+        await source.disablePassiveRead()
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
 
-        await store.refresh(force: true, desktopMode: .onCLIFailure)
+        await store.refresh(force: true, desktopMode: .openIfUnavailable)
         #expect(store.currentAccount == nil && store.accounts.isEmpty)
-        #expect(store.quotaProblem == AntigravityQuotaReadError.missingCLI.localizedDescription)
+        #expect(store.quotaProblem == AntigravityQuotaReadError.unavailable.localizedDescription)
         #expect(await desktop.observations == [false, true])
         #expect(await source.desktopReads == [false])
     }
@@ -241,7 +241,7 @@ struct NativeQuotaStoreTests {
         #expect(store.accounts.count == 1 && store.quotaProblem != nil)
     }
 
-    @Test func aFreshInstallCanDiscoverACLIAccountBeforeAnyAccountsAreImported() async throws {
+    @Test func aFreshInstallCanDiscoverAnObservedAccountBeforeAnyAccountsAreImported() async throws {
         let native = try NativeQuotaFixture(email: "native@example.test")
         let store = AntigravityStore(library: .init(file: nil), desktop: TestAntigravityDesktop(.unavailable), quotaSource: native)
         await store.refresh(force: true, discoverIfEmpty: true)
@@ -305,24 +305,6 @@ struct NativeQuotaStoreTests {
         #expect(store.accounts.allSatisfy { $0.quota == nil })
     }
 
-    @Test func captureStoresOnlyDocumentedQuotaProjection() throws {
-        let data=Data(#"{"email":"a@example.test","quota":{"gemini-5h":{"remaining_fraction":0.52,"extra":"private"}},"session_id":"synthetic","conversation_title":"private","ignored":"private"}"#.utf8)
-        let projection=try AntigravityNativeQuota.projectStatusLine(data)
-        let json=try #require(JSONSerialization.jsonObject(with: projection) as? [String:Any])
-        #expect(Set(json.keys) == Set(["email","quota"]))
-        #expect(!String(decoding:projection,as:UTF8.self).contains("private"))
-        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let name="codexbar-usage-"+UUID().uuidString
-        let directory=root.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        defer { try? FileManager.default.removeItem(at:root) }
-        let input=Pipe(); try input.fileHandleForWriting.write(contentsOf:data);try input.fileHandleForWriting.close()
-        try AntigravityQuotaCapture.receive(directoryName:name,input:input.fileHandleForReading,temporaryRoot:root)
-        let observed=try Data(contentsOf:directory.appendingPathComponent(AntigravityQuotaCapture.filename))
-        #expect(try AntigravityNativeQuota.statusLine(observed,sampled:.now).email == "a@example.test")
-        #expect(throws:(any Error).self) { try AntigravityQuotaCapture.receive(directoryName:"../untrusted",input:.nullDevice,temporaryRoot:root) }
-    }
-
     @Test func passiveRefreshWithinVisibleIntervalUsesCachedQuotaWithoutRequerying() async throws {
         let id = try #require(AntigravityLoginIdentity("cached@example.test"))
         let start = Date(timeIntervalSince1970: 1_700_000_000)
@@ -346,36 +328,6 @@ struct NativeQuotaStoreTests {
         await store.refresh(force: false, discoverIfEmpty: false, minimumInterval: 120)
         #expect(await desktop.observations == [false])
         #expect(await source.started)
-    }
-
-    @Test func quotaReaderRequiresIdentityFromTheCLIItself() async throws {
-        let table = """
-        Gemini Models\tWeekly Limit Remaining\t34%\t2026-12-08T06:05:17Z
-        Gemini Models\tFive Hour Limit Remaining\t55%\t2026-12-05T12:26:01Z
-        Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z
-        Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z
-        """
-        let reader = AntigravityQuotaReader(execute: { Data(table.utf8) })
-        let verified = try #require(AntigravityLoginIdentity("verified@example.test"))
-
-        await #expect(throws: AntigravityQuotaReadError.unavailable) {
-            _ = try await reader.read(expected: nil, openDesktop: false)
-        }
-        await #expect(throws: AntigravityQuotaReadError.unavailable) {
-            _ = try await reader.read(expected: verified, openDesktop: false)
-        }
-        let labeled = AntigravityQuotaReader(execute: { Data("Account: verified@example.test\n\(table)".utf8) })
-        let observation = try await labeled.read(expected: verified, openDesktop: false)
-        let different = try #require(AntigravityLoginIdentity("different@example.test"))
-        await #expect(throws: AntigravityQuotaReadError.mismatchedAccount) {
-            _ = try await labeled.read(expected: different, openDesktop: false)
-        }
-        #expect(observation.email == verified.email)
-        let groups = try #require(observation.quota.groups)
-        let geminiRemaining = groups[0].buckets.compactMap(\.remaining)
-        #expect(geminiRemaining.count == 2)
-        #expect(abs(geminiRemaining[0] - 34) < 0.0001)
-        #expect(abs(geminiRemaining[1] - 55) < 0.0001)
     }
 
     @Test func unavailableStartupDoesNotThrottleImmediatePopupConfirmAndRefresh() async throws {

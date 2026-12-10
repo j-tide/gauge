@@ -82,7 +82,7 @@
 
 - **Codex** 支持浏览器 OAuth 登录或导入账号 JSON。Plus 可查看 5h 和 7d 额度，Pro 可查看 7d 额度。可选择仅切换账号，或切换并重启 Codex。
 - **Antigravity 账号** 支持从官方桌面识别已登录的 Google 账号、发起登录，或导入 Antigravity Tools 导出的 JSON 文件和文本。面板顶部显示已核对的当前账号或核对状态。要从卡片直接切换，请先在本机的 Antigravity Tools 中添加并授权目标账号，Gauge 会在官方桌面核对邮箱后确认切换。
-- **Antigravity 额度** 按账号和模型组展示，可用图钉选择菜单栏关注的模型组。手动刷新优先读取官方 `agy` CLI，失败时可通过获授权的桌面客户端核对账号并读取额度。
+- **Antigravity 额度** 按账号和模型组展示，可用图钉选择菜单栏关注的模型组。Gauge 从已授权账号的云端或桌面模型页读取额度，刷新失败时保留上次读数。
 - **订阅有效期** 在 Codex 由订阅接口提供。在 Antigravity 可点卡片上的订阅有效期一栏手动填写，日期按账号独立保存。
 
 [Codex 添加与切换账号](docs/guide.zh-CN.md#2-添加账号) · [Antigravity 登录、切号和额度](docs/guide.zh-CN.md#双平台用量和切号)

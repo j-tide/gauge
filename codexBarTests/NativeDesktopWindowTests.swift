@@ -14,7 +14,7 @@ struct NativeDesktopWindowTests {
         try await Task.sleep(for: .milliseconds(650))
         #expect(AXIsProcessTrusted())
         let desktop = AntigravityDesktopAccess(bundleIdentifier: bundle, receiverRequirement: "identifier \"\(bundle)\"")
-        let source = AntigravityQuotaReader(desktop: desktop, execute: { throw AntigravityQuotaReadError.missingCLI })
+        let source = AntigravityQuotaReader(desktop: desktop)
         let first = try #require(AntigravityLoginIdentity("alpha@example.test"))
         let second = try #require(AntigravityLoginIdentity("beta@example.test"))
         let library = AntigravityAccountLibrary(file:nil)

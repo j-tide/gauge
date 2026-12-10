@@ -1,53 +1,34 @@
-name: Archive Gauge v2026.12.10
+name: Verify published Gauge v2026.12.10
 on:
   push:
     branches: [ci/39-release-20261210]
 permissions:
   contents: read
 jobs:
-  archive:
+  verify:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 713db6c5e55ddbd31b2c3c42e9f77c042e61d526
-          persist-credentials: false
-      - name: Archive the universal app
+      - name: Check public ZIP and DMG
         run: |
           set -euo pipefail
-          xcodebuild -quiet -project codexBar.xcodeproj -scheme codexBar -configuration Release \
-            -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/Gauge.xcarchive" clean archive \
-            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION=2026.12.10 CURRENT_PROJECT_VERSION=20261210 \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
-          app="$RUNNER_TEMP/Gauge.xcarchive/Products/Applications/Gauge.app"
-          helper="$app/Contents/Helpers/CodexAppBarNotifier.app"
-          for arch in arm64 x86_64; do
-            xcrun swiftc -parse-as-library -O -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-              -target "${arch}-apple-macos15.6" -framework AppKit -framework UserNotifications \
-              codexBar/Support/NotificationIPC.swift NotificationHelper/NotificationHelperApp.swift -o "$RUNNER_TEMP/helper-$arch"
+          for asset in codexAppBar-v2026.12.10-release.zip Gauge-v2026.12.10-setup.dmg; do
+            curl -fsSL --retry 2 "https://github.com/j-tide/gauge/releases/download/v2026.12.10/$asset" -o "$asset"
           done
-          lipo -create "$RUNNER_TEMP/helper-arm64" "$RUNNER_TEMP/helper-x86_64" -output "$helper/Contents/MacOS/CodexAppBarNotifier"
-          codesign --force --sign - "$helper"
-          codesign --force --sign - "$app"
-          codesign --verify --deep --strict --all-architectures "$app"
-          for binary in "$app/Contents/MacOS/codexAppBar" "$helper/Contents/MacOS/CodexAppBarNotifier"; do
-            archs=$(lipo -archs "$binary")
+          echo '74d49ae9cbc88e7fca09f6e2720931cded9e0329055580479bffdbc733a7c64d  codexAppBar-v2026.12.10-release.zip' | shasum -a 256 -c -
+          echo '0a6566b3934b88d6f7474639222876656be020ae46aae93114ff33814b48ab97  Gauge-v2026.12.10-setup.dmg' | shasum -a 256 -c -
+          ditto -x -k codexAppBar-v2026.12.10-release.zip expanded
+          hdiutil verify Gauge-v2026.12.10-setup.dmg
+          mkdir mount
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount" Gauge-v2026.12.10-setup.dmg
+          trap 'hdiutil detach "$PWD/mount"' EXIT
+          for app in expanded/Gauge.app mount/Gauge.app; do
+            codesign --verify --deep --strict --all-architectures "$app"
+            codesign -dv --verbose=3 "$app" 2>&1 | grep -E 'Authority=|TeamIdentifier=|Signature='
+            archs=$(lipo -archs "$app/Contents/MacOS/codexAppBar")
+            echo "architectures: $archs"
             for arch in arm64 x86_64; do [[ " $archs " == *" $arch "* ]]; done
+            test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 20261210
+            test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 2026.12.10
           done
-          for bundle in "$app" "$helper"; do
-            test "$(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist")" = 20261210
-            test "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" = 2026.12.10
-          done
-          mkdir -p dist
-          ditto --norsrc -c -k --keepParent "$app" dist/codexAppBar-v2026.12.10-release.zip
-          unzip -tq dist/*.zip
-          bash scripts/package-dmg.sh "$app" dist/Gauge-v2026.12.10-setup.dmg "Gauge v2026.12.10"
-          cd dist
-          shasum -a 256 *.zip *.dmg > SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Gauge-v2026.12.10-packages
-          path: dist/
-          retention-days: 3
-          compression-level: 0
+          cmp expanded/Gauge.app/Contents/MacOS/codexAppBar mount/Gauge.app/Contents/MacOS/codexAppBar

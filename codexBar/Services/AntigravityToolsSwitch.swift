@@ -66,16 +66,17 @@ nonisolated enum AntigravityRefreshTokenInput {
 
 @MainActor
 enum AntigravityToolsSwitch {
-    private static let toolsIdentifier = "com.lbjlaq.antigravity-tools"
+    nonisolated static let toolsIdentifier = "com.lbjlaq.antigravity-tools"
     private static let desktopIdentifier = "com.google.antigravity"
 
-    private struct AccountIndex: Decodable {
+    nonisolated struct AccountIndex: Decodable {
         struct Account: Decodable {
             let id: String
             let email: String
             let disabled: Bool?
         }
         let accounts: [Account]
+        let current_classic_account_id: String?
     }
 
     static func switchAccount(to identity: AntigravityLoginIdentity) async throws {
@@ -101,6 +102,20 @@ enum AntigravityToolsSwitch {
         }
     }
 
+    static func verifyQuotaListener(port: UInt16) async throws {
+        let program = try executable().resolvingSymlinksInPath()
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: toolsIdentifier)
+        guard let app = apps.first(where: { !$0.isTerminated && $0.executableURL?.resolvingSymlinksInPath() == program }) else {
+            throw AntigravityQuotaReadError.toolsUnavailable
+        }
+        do {
+            try await run(URL(fileURLWithPath: "/usr/sbin/lsof"),
+                          arguments: ["-nP", "-a", "-p", String(app.processIdentifier), "-i4TCP:\(port)", "-sTCP:LISTEN"], timeout: 3)
+        } catch {
+            throw AntigravityQuotaReadError.toolsUnavailable
+        }
+    }
+
     private static func executable() throws -> URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let apps = [URL(fileURLWithPath: "/Applications/Antigravity Tools.app"),
@@ -113,7 +128,7 @@ enum AntigravityToolsSwitch {
         throw AntigravityToolsSwitchError.toolsMissing
     }
 
-    private static func accountIndexURL() -> URL {
+    nonisolated static func accountIndexURL() -> URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let environment = ProcessInfo.processInfo.environment
         let pointer = environment["ABV_DATA_DIR_POINTER_FILE"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -129,7 +144,7 @@ enum AntigravityToolsSwitch {
         return home.appendingPathComponent(".antigravity_tools/accounts.json")
     }
 
-    static func accountID(for identity: AntigravityLoginIdentity, in data: Data) throws -> String {
+    nonisolated static func accountID(for identity: AntigravityLoginIdentity, in data: Data) throws -> String {
         guard let index = try? JSONDecoder().decode(AccountIndex.self, from: data) else {
             throw AntigravityToolsSwitchError.accountListUnavailable
         }

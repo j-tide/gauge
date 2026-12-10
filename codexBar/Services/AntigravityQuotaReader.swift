@@ -14,20 +14,33 @@ nonisolated extension AntigravityQuotaSource {
 }
 
 actor AntigravityQuotaReader: AntigravityQuotaSource {
-    static let shared = AntigravityQuotaReader()
+    static let shared = AntigravityQuotaReader(toolsEnabled: { AntigravityToolsQuota.enabled })
     private let desktop: AntigravityDesktopAccess
 
-    init(desktop: AntigravityDesktopAccess = .shared) {
+    private let toolsEnabled: @Sendable () -> Bool
+
+    init(desktop: AntigravityDesktopAccess = .shared, toolsEnabled: @escaping @Sendable () -> Bool = { false }) {
         self.desktop = desktop
+        self.toolsEnabled = toolsEnabled
     }
 
     func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-        // agy can start browser OAuth even in print mode. Sample the existing window only.
         let evidence = try await desktop.startupQuotaEvidence()
-        guard case .signedIn(let account) = evidence.session, let labels = evidence.quotaLabels else {
-            throw AntigravityQuotaReadError.unavailable
+        guard case .signedIn(let account) = evidence.session else { throw AntigravityQuotaReadError.unavailable }
+        guard expected == nil || expected == account else { throw AntigravityQuotaReadError.mismatchedAccount }
+        return try await readStartupQuota(expected: account, desktopLabels: evidence.quotaLabels)
+    }
+
+    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
+        if let desktopLabels {
+            do {
+                return try AntigravityNativeQuota.display(desktopLabels, sampled: Date(), expected: expected.email,
+                                                          verifiedDesktopAccount: expected.email)
+            } catch AntigravityQuotaReadError.unavailable where toolsEnabled() {}
         }
-        return try AntigravityNativeQuota.display(labels, sampled: Date(), expected: expected?.email,
-                                                  verifiedDesktopAccount: account.email)
+        guard toolsEnabled() else { throw AntigravityQuotaReadError.unavailable }
+        let result = try await AntigravityToolsQuota.read(expected: expected)
+        guard try await desktop.observeForQuota() == .signedIn(expected) else { throw AntigravityQuotaReadError.mismatchedAccount }
+        return result
     }
 }

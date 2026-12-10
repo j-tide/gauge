@@ -35,6 +35,7 @@ nonisolated struct AntigravityStartupQuotaEvidence: Sendable {
 
 nonisolated protocol AntigravityAccountSurface: Sendable {
     func observe(_ mode: AntigravityDesktopObservationMode) async throws -> AntigravitySessionEvidence
+    func observeForQuota() async throws -> AntigravitySessionEvidence
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence
     func beginLogin(target: AntigravityLoginIdentity?, replacing: AntigravityLoginIdentity?) async throws -> AntigravityLoginStep
     func focusAuthorizationCode() async throws -> Bool
@@ -42,6 +43,7 @@ nonisolated protocol AntigravityAccountSurface: Sendable {
 }
 
 nonisolated extension AntigravityAccountSurface {
+    func observeForQuota() async throws -> AntigravitySessionEvidence { try await observe(.visibleOnly) }
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
         .init(session: try await observe(.visibleOnly))
     }

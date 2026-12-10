@@ -512,7 +512,7 @@ final class AntigravityStore: ObservableObject {
         var refreshedViaDesktop: AntigravityLoginIdentity?
         let evidence: AntigravitySessionEvidence
         var desktopFailure: Error?
-        do { evidence = try await desktop.observe(.visibleOnly) }
+        do { evidence = try await desktop.observeForQuota() }
         catch { evidence = .unavailable; desktopFailure = error }
         guard stillValid() else { return }
         let desktopIdentity: AntigravityLoginIdentity?

@@ -3,6 +3,7 @@ import Foundation
 enum PanelPreferences {
     static let appearanceKey = "popupAppearance"
     static let defaultAppearance = "system"
+    nonisolated static let toolsQuotaKey = "antigravity.toolsQuotaEnabled"
     static let pinnedGroupKey = "antigravity.pinnedGroup"
     static let defaultPinnedGroup = "gemini"
 

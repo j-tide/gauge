@@ -264,11 +264,27 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
         return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
     }
 
+    func observeForQuota() async throws -> AntigravitySessionEvidence {
+        try await startupQuotaEvidence().session
+    }
+
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
-        guard let app = try await desktop(open: false) else { return .init(session: .unavailable) }
-        guard verifiedReceiver(app.processIdentifier) else { return .init(session: .unavailable) }
-        let view = try read(app).view
-        return .init(session: view.observedSession, quotaLabels: view.modelQuotaVisible ? view.items.flatMap(\.labels) : nil)
+        let target = identifier
+        guard let app = await MainActor.run(body: {
+            NSRunningApplication.runningApplications(withBundleIdentifier: target).first { !$0.isTerminated }
+        }), verifiedReceiver(app.processIdentifier) else { return .init(session: .unavailable) }
+
+        if AXIsProcessTrusted() {
+            let view = try read(app).view
+            if view.observedSession != .unavailable {
+                return .init(session: view.observedSession, quotaLabels: view.modelQuotaVisible ? view.items.flatMap(\.labels) : nil)
+            }
+        }
+        if target == "com.google.antigravity", let current = AntigravityToolsQuota.currentAccount() {
+            return .init(session: .signedIn(current.identity))
+        }
+        guard AXIsProcessTrusted() else { throw NativeAntigravityError.accessibility }
+        return .init(session: .unavailable)
     }
 
     private func accountFrame(_ application: NSRunningApplication, navigate: Bool, allowSettingsProfile: Bool = false) async throws -> Frame {

@@ -49,39 +49,44 @@ actor TestAntigravityDesktop: AntigravityAccountSurface {
 
 @MainActor
 struct AntigravityStoreTests {
-    @Test func backgroundSettingsConfirmTheCurrentAccountWithoutUsingForeignCLIQuota() async throws {
+    @Test func repeatedPassiveRefreshKeepsCachedQuotaWhenOfflineWithoutStartingLogin() async throws {
         let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable, settingsEvidence: .signedIn(id))
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var now = start
         let library = AntigravityAccountLibrary(file: nil)
-        let quota = try AntigravityNativeQuota.statusLine(
-            Data(#"{"email":"desktop@example.test","quota":{"gemini-weekly":{"remaining_fraction":0.6}}}"#.utf8), sampled: .now
-        ).quota
-        try library.remember(id, at: .now)
+        _ = try library.commitOAuthAccount(
+            .init(email: id.email, accessToken: "fixture-access", refreshToken: "fixture-refresh", idToken: "", expiresAt: start),
+            at: start
+        )
+        let quota = try AntigravityNativeQuota.display(["Gemini Models", "Weekly Limit Remaining 60%"],
+                                                       sampled: start, verifiedDesktopAccount: id.email).quota
         try library.setQuota(quota, for: id)
-        let reader = AntigravityQuotaReader(execute: {
-            Data(#"{"email":"cli@example.test","quota":{"gemini-weekly":{"remaining_fraction":0.7}}}"#.utf8)
-        })
-        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: reader, oauthConfig: { nil })
+        let closed = AntigravityDesktopAccess(bundleIdentifier: "test.gauge.absent-desktop", receiverRequirement: "identifier \"test.gauge.absent-desktop\"")
+        let offline = AntigravityCloudQuotaClient { _ in throw URLError(.notConnectedToInternet) }
+        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: AntigravityQuotaReader(desktop: closed),
+                                     cloudClient: offline, oauthConfig: { .init(clientId: "fixture", clientSecret: "fixture") },
+                                     now: { now })
 
-        await store.refresh(force: true, confirmDesktopIfNeeded: true)
-        #expect(store.currentAccount?.identity == id)
-        #expect(store.currentAccount?.quota == quota)
-        #expect(store.accounts.map(\.identity) == [id])
-        #expect(await desktop.settingsProbes == 1)
-        #expect(await desktop.observations == [false])
-
-        await store.refresh(force: true, confirmDesktopIfNeeded: true)
-        #expect(store.currentAccount?.identity == id)
-        #expect(await desktop.settingsProbes == 1)
+        // Initial launch, background tick after sleep, then repeated panel refreshes.
+        for delay in [0, 8 * 3600, 8 * 3600 + 30, 8 * 3600 + 60] {
+            now = start.addingTimeInterval(Double(delay))
+            await store.refresh(minimumInterval: 30, confirmDesktopIfNeeded: true)
+            #expect(store.currentAccount?.identity == id)
+            #expect(store.currentAccount?.quota == quota)
+            #expect(store.login == .idle)
+            #expect(!store.isTokenExpired(for: id))
+            #expect(store.quotaProblem != nil)
+        }
+        #expect(await desktop.observations == [false, false, false, false])
+        #expect(await desktop.requests.isEmpty)
     }
 
-    @Test func cliQuotaDoesNotEstablishOrReplaceTheCurrentDesktopAccount() async throws {
+    @Test func quotaAloneDoesNotEstablishOrReplaceTheCurrentDesktopAccount() async throws {
         let cli = try #require(AntigravityLoginIdentity("cli@example.test"))
         let desktopIdentity = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable)
-        let source = AntigravityQuotaReader(execute: {
-            Data(#"{"email":"cli@example.test","quota":{"gemini-5h":{"remaining_fraction":0.7}}}"#.utf8)
-        })
+        let source = try NativeQuotaFixture(email: cli.email)
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source, oauthConfig: { nil })
 
         await store.refresh(force: true, discoverIfEmpty: true)

@@ -753,7 +753,7 @@ struct MenuBarView: View {
             if case .waiting = antigravity.login {
                 await antigravity.checkDesktop(interactive: true)
             }
-            await antigravity.refresh(force: true, desktopMode: .onCLIFailure, discoverIfEmpty: true)
+            await antigravity.refresh(force: true, desktopMode: .openIfUnavailable, discoverIfEmpty: true)
             return
         }
         let accountIDs = Set(store.accounts.map(\.id))

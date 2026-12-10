@@ -82,7 +82,7 @@ Both platforms show current and backup accounts in cards. Quota bars can show a 
 
 - **Codex** supports browser OAuth and account JSON import. Plus shows 5-hour and 7-day quotas. Pro shows the 7-day quota. You can switch accounts or switch and restart Codex.
 - **Antigravity accounts** can be added from the official desktop app, through Google sign-in, or from an Antigravity Tools JSON export you select or paste. The panel header shows the verified current account or the verification status. To switch from a card, first add and authorize the target account in Antigravity Tools on this Mac. Gauge verifies the target email in the official desktop app before confirming the switch.
-- **Antigravity quotas** are shown by account and model group. Pin a model group to track it in the menu bar. A manual refresh tries the official `agy` CLI first. If that fails and Accessibility is enabled, it can verify the account and read quotas in the desktop app.
+- **Antigravity quotas** are shown by account and model group. Pin a model group to track it in the menu bar. Gauge reads quotas from authorized accounts or the desktop Models page and keeps the previous reading if a refresh fails.
 - **Subscription dates** come from the subscription service for Codex. In Antigravity, click the subscription field on a card to set a date for that account.
 
 [Add and switch Codex accounts](docs/guide.en.md#2-add-an-account) · [Antigravity sign-in, switching, and quotas](docs/guide.en.md#using-both-platforms)

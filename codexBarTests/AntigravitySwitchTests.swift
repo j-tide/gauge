@@ -42,9 +42,7 @@ struct AntigravitySwitchTests {
         let desktop = TestAntigravityDesktop(.signedIn(current))
         let library = AntigravityAccountLibrary(file: nil)
         try library.remember(target, at: .now)
-        let source = AntigravityQuotaReader(execute: {
-            Data(#"{"email":"target@example.test","quota":{"gemini-5h":{"remaining_fraction":0.7}}}"#.utf8)
-        })
+        let source = try NativeQuotaFixture(email: target.email)
         let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
                                      switchWithTools: { _ in await desktop.show(.authorizationCode) },
                                      switchConfirmationTimeout: .zero)
@@ -60,12 +58,13 @@ struct AntigravitySwitchTests {
         #expect(store.accounts.first { $0.identity == target }?.quota != nil)
     }
 
-    @Test func cliLoginFailureDoesNotInvalidateTheConfirmedDesktopSwitch() async throws {
+    @Test func unavailableQuotaDoesNotInvalidateTheConfirmedDesktopSwitch() async throws {
         let target = try #require(AntigravityLoginIdentity("target@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable)
         let library = AntigravityAccountLibrary(file: nil)
         try library.remember(target, at: .now)
-        let source = AntigravityQuotaReader(execute: { throw AntigravityQuotaReadError.needsLogin })
+        let source = try NativeQuotaFixture(email: target.email)
+        await source.disablePassiveRead()
         let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
                                      switchWithTools: { _ in await desktop.show(.signedIn(target)) })
         await store.switchAccount(to: target)

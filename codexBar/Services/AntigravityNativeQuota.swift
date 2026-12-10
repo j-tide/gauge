@@ -7,10 +7,13 @@ nonisolated struct AntigravityQuotaObservation: Sendable {
 }
 
 nonisolated enum AntigravityQuotaReadError: LocalizedError, Equatable {
-    case unavailable, mismatchedAccount, expired, timedOut
+    case unavailable, mismatchedAccount, expired, timedOut, toolsAuthorization, toolsUnavailable, accountAuthorization
 
     var errorDescription: String? {
         switch self {
+        case .accountAuthorization: return L.zh ? "请在 Antigravity Tools 中重新授权当前账号。" : "Reauthorize the current account in Antigravity Tools."
+        case .toolsAuthorization: return L.zh ? "本机 Tools 拒绝了管理密钥，请检查 Tools 的管理设置。" : "Check the management credential in Antigravity Tools."
+        case .toolsUnavailable: return L.zh ? "当前无法从本机 Tools 读取额度，已保留上次读数。" : "Local Tools quota is unavailable. The previous reading is retained."
         case .unavailable: return L.zh ? "暂时读不到原生额度。请在 Antigravity 打开设置 → 模型，再点面板右上角的刷新按钮。" : "Open Settings → Models in Antigravity, then refresh the panel."
         case .mismatchedAccount: return L.zh ? "此读数属于另一个账号，请核对桌面登录。" : "This reading belongs to a different account. Check the desktop login."
         case .expired: return L.zh ? "额度读数已过期，请刷新。" : "The quota reading has expired. Refresh to update."

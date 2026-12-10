@@ -22,6 +22,16 @@ struct NativeDesktopWindowTests {
         let store = AntigravityStore(library:library,desktop:desktop,quotaSource:source,pollInterval:.seconds(30))
         await store.begin(.add)
         try #require(store.currentAccount?.identity == first)
+        func showFixturePage(_ page: String) async throws {
+            let state = URL(fileURLWithPath: statePath)
+            try Data().write(to: state.appendingPathExtension(page))
+            let deadline = ContinuousClock.now + .seconds(3)
+            while try String(contentsOf: state, encoding: .utf8) != page, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            try #require(try String(contentsOf: state, encoding: .utf8) == page)
+        }
+
         for target in [second,first] {
             await store.begin(.activate(target))
             await store.checkDesktop(interactive: false)
@@ -36,13 +46,16 @@ struct NativeDesktopWindowTests {
                 try await Task.sleep(for:.milliseconds(100))
             }
             try #require(store.currentAccount?.identity == target)
-            let records = try await desktop.sampleModelQuota(expected: target)
-            #expect(records.contains("Weekly Limit Remaining 81%"))
-            #expect(records.contains("Five Hour Limit Remaining 62%"))
-            await store.refresh(force: true, desktopMode: .open)
+            await store.refresh(force: true)
+            #expect(store.currentAccount?.identity == target)
+            #expect(store.quotaProblem != nil)
+            #expect(try String(contentsOfFile: statePath, encoding: .utf8) == "account")
+            try await showFixturePage("models")
+            await store.refresh(force: true)
             let groups = try #require(store.currentAccount?.quota?.groups)
             #expect(groups.first?.buckets.map(\.remaining) == [81,62])
-            #expect(try String(contentsOfFile: statePath, encoding: .utf8) == "account")
+            #expect(try String(contentsOfFile: statePath, encoding: .utf8) == "models")
+            try await showFixturePage("account")
         }
     }
 }

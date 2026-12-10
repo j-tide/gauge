@@ -25,7 +25,7 @@ nonisolated enum AntigravityLoginStep: Equatable, Sendable {
 }
 
 nonisolated enum AntigravityDesktopObservationMode: Sendable {
-    case visibleOnly, runningSettings, interactive
+    case visibleOnly, interactive
 }
 
 nonisolated struct AntigravityStartupQuotaEvidence: Sendable {
@@ -35,6 +35,7 @@ nonisolated struct AntigravityStartupQuotaEvidence: Sendable {
 
 nonisolated protocol AntigravityAccountSurface: Sendable {
     func observe(_ mode: AntigravityDesktopObservationMode) async throws -> AntigravitySessionEvidence
+    func observeForQuota() async throws -> AntigravitySessionEvidence
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence
     func beginLogin(target: AntigravityLoginIdentity?, replacing: AntigravityLoginIdentity?) async throws -> AntigravityLoginStep
     func focusAuthorizationCode() async throws -> Bool
@@ -42,8 +43,9 @@ nonisolated protocol AntigravityAccountSurface: Sendable {
 }
 
 nonisolated extension AntigravityAccountSurface {
+    func observeForQuota() async throws -> AntigravitySessionEvidence { try await observe(.visibleOnly) }
     func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
-        .init(session: try await observe(.runningSettings))
+        .init(session: try await observe(.visibleOnly))
     }
 }
 
@@ -53,7 +55,6 @@ nonisolated enum NativeAntigravityError: Error, Equatable {
 
 nonisolated enum AntigravityAccountLabels {
     static let settings = ["Settings","Settings…","Preferences","Preferences…","Open settings","User settings","设置","偏好设置","打开设置"]
-    static let closeSettings = ["Close","Close settings","关闭","关闭设置"]
     static let account = ["Account","Account settings","Accounts","账户","账号","帐号","账户设置","账号设置"]
     static let models = ["Models","Models & Usage","Models and Usage","Models & Quota","Model quotas","模型","模型与用量","模型和用量","模型与额度","模型配置"]
     static let general = ["General","Appearance","Keyboard Shortcuts","常规","通用","外观","键盘快捷键"]

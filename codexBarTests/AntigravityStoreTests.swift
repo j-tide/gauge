@@ -7,7 +7,6 @@ actor TestAntigravityDesktop: AntigravityAccountSurface {
     private var evidenceWhenOpened: AntigravitySessionEvidence?
     private let settingsEvidence: AntigravitySessionEvidence?
     private(set) var observations: [Bool] = []
-    private(set) var settingsProbes = 0
     private var observationError: NativeAntigravityError?
     var requests: [AntigravityLoginIdentity?] = []
     var block = false
@@ -23,11 +22,12 @@ actor TestAntigravityDesktop: AntigravityAccountSurface {
         if let observationError { throw observationError }
         switch mode {
         case .visibleOnly: return evidence
-        case .runningSettings:
-            settingsProbes += 1
-            return settingsEvidence ?? evidence
         case .interactive: return evidenceWhenOpened ?? evidence
         }
+    }
+    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
+        let visible = try await observe(.visibleOnly)
+        return .init(session: settingsEvidence ?? visible)
     }
     func show(_ value: AntigravitySessionEvidence) { evidence = value }
     func setWhenOpened(_ value: AntigravitySessionEvidence?) { evidenceWhenOpened = value }

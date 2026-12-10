@@ -29,7 +29,7 @@ Choose **Import** in the Antigravity footer and choose an account JSON export fr
 
 If the browser returns an authorization code, enter it in the original official sign-in window. When a supported code field is detected, the panel also offers **Authorization code → Submit code**. A code is used only for the current submission. The app marks an account active after the desktop shows the target email. Cancel stops the local attempt. Changes already applied in the desktop remain governed by its observed state.
 
-Gauge reads quotas from authorized accounts or the desktop Models page. A manual refresh can open Models with Accessibility permission. Offline accounts retain their last reading until a refresh succeeds. Pin a model group to track it in the menu bar.
+Gauge reads quotas from authorized accounts or the desktop Models page. With Accessibility permission, Gauge can read an already visible Models page. Refresh leaves the current window focused. In the Antigravity panel, right-click Refresh and enable “Use local Tools for current account quota” to query the running Tools service using its local management credential. Uncheck it to disable this integration. Offline accounts retain their last reading until a refresh succeeds. Pin a model group to track it in the menu bar.
 
 Model intelligence appears at bottom left, and local token usage at bottom right. Live speed uses consecutive generation samples. A completed request can provide a last average when output and timing are both available.
 

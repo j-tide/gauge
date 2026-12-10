@@ -43,7 +43,7 @@ private actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
 }
 
 private struct FailingNativeQuotaSource: AntigravityQuotaSource {
-    func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
+    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
         throw AntigravityQuotaReadError.unavailable
     }
 }
@@ -51,7 +51,7 @@ private struct FailingNativeQuotaSource: AntigravityQuotaSource {
 private struct StartupDesktopQuotaSource: AntigravityQuotaSource {
     let email: String
 
-    func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
+    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
         throw AntigravityQuotaReadError.unavailable
     }
 

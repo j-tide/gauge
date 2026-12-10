@@ -416,8 +416,6 @@ final class AntigravityStore: ObservableObject {
         return (result.verifiedCount, tokens.count - result.verifiedCount)
     }
 
-    enum DesktopRefreshMode { case passive, openIfUnavailable, open }
-
     func refreshAccount(_ identity: AntigravityLoginIdentity) async {
         guard !refreshingAccounts.contains(identity.email) else { return }
         if let creds = library.credentials(for: identity), creds.hasRefreshToken, let config = oauthConfig() {
@@ -425,7 +423,7 @@ final class AntigravityStore: ObservableObject {
             return
         }
         if identity == verified {
-            await refresh(force: true, desktopMode: .open, expectedAccount: identity)
+            await refresh(force: true, expectedAccount: identity)
             return
         }
         if hasOAuthConfiguration {
@@ -479,13 +477,13 @@ final class AntigravityStore: ObservableObject {
         }
     }
 
-    func refresh(force: Bool = false, desktopMode: DesktopRefreshMode = .passive, expectedAccount: AntigravityLoginIdentity? = nil,
+    func refresh(force: Bool = false, expectedAccount: AntigravityLoginIdentity? = nil,
                  discoverIfEmpty: Bool = false, minimumInterval: TimeInterval? = nil, confirmDesktopIfNeeded: Bool = false) async {
-        guard !refreshing, login == .idle, enabled || desktopMode != .passive || discoverIfEmpty else { return }
-        let needsStartupRefresh = confirmDesktopIfNeeded && desktopMode == .passive && expectedAccount == nil
+        guard !refreshing, login == .idle, enabled || discoverIfEmpty else { return }
+        let needsStartupRefresh = confirmDesktopIfNeeded && expectedAccount == nil
             && verified == nil && desktopVerification != .pendingSwitch
         let interval: TimeInterval = minimumInterval ?? ((discoverIfEmpty && accounts.isEmpty) ? 30 : 300)
-        if !force, desktopMode == .passive {
+        if !force {
             if let lastPassiveRefresh, (0..<interval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
             if !needsStartupRefresh, lastPassiveRefresh == nil, minimumInterval != nil, let latest = fetchedAt,
                (0..<interval).contains(now().timeIntervalSince(latest)) {
@@ -511,66 +509,37 @@ final class AntigravityStore: ObservableObject {
             return
         }
 
-        var passiveFailure: Error?
         var refreshedViaDesktop: AntigravityLoginIdentity?
-        var shouldRunDesktopStep = true
-
-        while stillValid() && shouldRunDesktopStep {
-            shouldRunDesktopStep = false
-            let openDesktop = desktopMode == .open || passiveFailure != nil
-                || (desktopMode == .openIfUnavailable && desktopVerification == .pendingSwitch)
-            let evidence: AntigravitySessionEvidence
-            var desktopFailure: Error?
-            let observationMode: AntigravityDesktopObservationMode = if openDesktop {
-                .interactive
-            } else if confirmDesktopIfNeeded && verified == nil && desktopVerification != .pendingSwitch {
-                .runningSettings
-            } else {
-                .visibleOnly
-            }
-            do { evidence = try await desktop.observe(observationMode) }
-            catch { evidence = .unavailable; desktopFailure = error }
-            guard stillValid() else { return }
-            let desktopIdentity: AntigravityLoginIdentity?
-            switch evidence {
-            case .signedOut, .authorizationCode:
-                verified = nil
-                verifiedAt = nil
-                quotaProblem = nil
-                if desktopVerification != .pendingSwitch { desktopProblem = .native(.needsLogin) }
-                desktopIdentity = nil
-            case .signedIn(let id): desktopIdentity = id
-            case .unavailable: desktopIdentity = nil
-            }
-            if evidence == .signedOut || evidence == .authorizationCode {
-                break
-            }
+        let evidence: AntigravitySessionEvidence
+        var desktopFailure: Error?
+        do { evidence = try await desktop.observe(.visibleOnly) }
+        catch { evidence = .unavailable; desktopFailure = error }
+        guard stillValid() else { return }
+        let desktopIdentity: AntigravityLoginIdentity?
+        switch evidence {
+        case .signedOut, .authorizationCode:
+            verified = nil
+            verifiedAt = nil
+            quotaProblem = nil
+            if desktopVerification != .pendingSwitch { desktopProblem = .native(.needsLogin) }
+            desktopIdentity = nil
+        case .signedIn(let id): desktopIdentity = id
+        case .unavailable: desktopIdentity = nil
+        }
+        if evidence != .signedOut && evidence != .authorizationCode {
             do {
                 if let desktopIdentity {
                     try accept(desktopIdentity)
                     if let expectedAccount, expectedAccount != desktopIdentity { throw AntigravityQuotaReadError.mismatchedAccount }
-                } else if let passiveFailure {
-                    throw passiveFailure
                 }
-                let snapshot: AntigravityQuotaObservation
-                do {
-                    snapshot = try await quotaSource.read(expected: desktopIdentity, openDesktop: openDesktop && desktopIdentity != nil)
-                } catch where desktopMode == .openIfUnavailable && !openDesktop && desktopFailure == nil && !(error is CancellationError) {
-                    // Retry once from the official window within the same account read.
-                    passiveFailure = error
-                    shouldRunDesktopStep = true
-                    continue
-                }
+                let snapshot = try await quotaSource.read(expected: desktopIdentity)
                 guard stillValid() else { return }
                 let confirmedIdentity = desktopIdentity ?? (desktopVerification == .confirmed ? verified : nil)
                 guard let identity = AntigravityLoginIdentity(snapshot.email),
                       confirmedIdentity == nil || confirmedIdentity == identity else { throw AntigravityQuotaReadError.mismatchedAccount }
+                if let expectedAccount, expectedAccount != identity { throw AntigravityQuotaReadError.mismatchedAccount }
                 if confirmedIdentity == nil, desktopVerification != .pendingSwitch {
                     try library.remember(identity, at: now())
-                }
-                if let expectedAccount, expectedAccount != identity {
-                    quotaProblem = AntigravityQuotaReadError.mismatchedAccount.localizedDescription
-                    return
                 }
                 try library.setQuota(snapshot.quota, for: identity)
                 if accounts != library.entries { accounts = library.entries }

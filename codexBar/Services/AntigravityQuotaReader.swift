@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated protocol AntigravityQuotaSource: Sendable {
-    func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation
+    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation
     func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation
 }
 
@@ -21,18 +21,13 @@ actor AntigravityQuotaReader: AntigravityQuotaSource {
         self.desktop = desktop
     }
 
-    func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
-        if openDesktop, let expected {
-            let labels = try await desktop.sampleModelQuota(expected: expected)
-            return try AntigravityNativeQuota.display(labels, sampled: Date(), expected: expected.email,
-                                                       verifiedDesktopAccount: expected.email)
-        }
+    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
         // agy can start browser OAuth even in print mode. Sample the existing window only.
-        let screen = try await desktop.visibleModels(open: false)
-        guard screen.modelQuotaVisible, case .signedIn(let account) = screen.observedSession else {
+        let evidence = try await desktop.startupQuotaEvidence()
+        guard case .signedIn(let account) = evidence.session, let labels = evidence.quotaLabels else {
             throw AntigravityQuotaReadError.unavailable
         }
-        return try AntigravityNativeQuota.display(screen.items.flatMap(\.labels), sampled: Date(),
-                                                  expected: expected?.email, verifiedDesktopAccount: account.email)
+        return try AntigravityNativeQuota.display(labels, sampled: Date(), expected: expected?.email,
+                                                  verifiedDesktopAccount: account.email)
     }
 }

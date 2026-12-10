@@ -310,7 +310,7 @@ private final class AppStatusBarController: NSObject {
                 }
             }()
             async let antigravityRefresh: Void = AntigravityStore.shared.refresh(
-                force: true, desktopMode: viewingAntigravity ? .openIfUnavailable : .passive, discoverIfEmpty: viewingAntigravity)
+                force: true, discoverIfEmpty: viewingAntigravity)
             await RefreshService.shared.refreshExpiring(store: store)
             await WhamService.shared.refreshAll(store: store)
             _ = await (radarRefresh, geminiRefresh, antigravityRefresh)

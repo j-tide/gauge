@@ -110,7 +110,7 @@ struct PlatformPanelTests {
     private struct FixedQuotaSource: AntigravityQuotaSource {
         let reading: AntigravityQuotaObservation
 
-        nonisolated func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
+        nonisolated func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
             reading
         }
     }

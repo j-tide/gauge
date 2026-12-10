@@ -511,7 +511,7 @@ struct AntigravityPanel: View {
 
                 Button {
                     store.cancel()
-                    Task { await store.refresh(force: true, desktopMode: .passive, discoverIfEmpty: true) }
+                    Task { await store.refresh(force: true, discoverIfEmpty: true) }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))

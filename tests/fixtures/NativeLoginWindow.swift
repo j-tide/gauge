@@ -27,6 +27,14 @@ final class LoginWindow: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                for page in ["models", "account"] {
+                    let request = self.stateFile.appendingPathExtension(page)
+                    if FileManager.default.fileExists(atPath: request.path) {
+                        try? FileManager.default.removeItem(at: request)
+                        self.mode = page
+                        self.render()
+                    }
+                }
                 let show = self.stateFile.appendingPathExtension("show")
                 if FileManager.default.fileExists(atPath: show.path) {
                     try? FileManager.default.removeItem(at: show)
@@ -63,6 +71,7 @@ final class LoginWindow: NSObject, NSApplicationDelegate {
             codeField = field
             stack.addArrangedSubview(control("Submit code",#selector(complete)))
         case "models":
+            stack.addArrangedSubview(NSTextField(labelWithString: "Signed in as: "+account))
             let title = NSTextField(labelWithString: "GEMINI MODELS")
             stack.addArrangedSubview(title)
             stack.addArrangedSubview(NSTextField(labelWithString: "Weekly Limit Remaining 81%"))

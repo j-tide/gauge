@@ -8,7 +8,7 @@ actor NativeQuotaFixture: AntigravityQuotaSource {
     var response: AntigravityQuotaObservation
     var failure = false
     private var passiveUnavailable = false
-    private(set) var desktopReads: [Bool] = []
+    private(set) var desktopReads = 0
     private(set) var startupAccounts: [AntigravityLoginIdentity] = []
     var delayed = false
     var started = false
@@ -16,17 +16,17 @@ actor NativeQuotaFixture: AntigravityQuotaSource {
     init(email: String) throws {
         response = try AntigravityNativeQuota.statusLine(Data(#"{"email":"\#(email)","quota":{"gemini-weekly":{"remaining_fraction":0.8}}}"#.utf8),sampled:.now)
     }
-    func read(expected: AntigravityLoginIdentity?, openDesktop: Bool) async throws -> AntigravityQuotaObservation {
+    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
         started = true
-        desktopReads.append(openDesktop)
-        if passiveUnavailable && !openDesktop { throw AntigravityQuotaReadError.unavailable }
+        desktopReads += 1
+        if passiveUnavailable { throw AntigravityQuotaReadError.unavailable }
         if failure { throw AntigravityQuotaReadError.timedOut }
         if delayed { return try await withCheckedThrowingContinuation { continuation = $0 } }
         return response
     }
     func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
         startupAccounts.append(expected)
-        return try await read(expected: expected, openDesktop: false)
+        return try await read(expected: expected)
     }
     func delay() { delayed = true }
     func fail() { failure = true }
@@ -130,7 +130,7 @@ struct NativeQuotaStoreTests {
         #expect(!store.refreshing)
         #expect(library.entries.first?.quota?.minimumRemaining == 80)
         #expect(store.currentAccount?.quota?.minimumRemaining == 80)
-        #expect(await source.desktopReads == [false])
+        #expect(await source.desktopReads == 1)
     }
 
     @Test func manualRefreshRecoversAConfirmedDesktopAfterSwitchTimeout() async throws {
@@ -144,28 +144,25 @@ struct NativeQuotaStoreTests {
 
         await store.switchAccount(to: id)
         #expect(store.currentAccount == nil && store.problem != nil)
-        await desktop.setWhenOpened(.signedIn(id))
-        await store.refresh(force: true, desktopMode: .openIfUnavailable)
+        await desktop.show(.signedIn(id))
+        await store.refresh(force: true, discoverIfEmpty: true)
 
         #expect(store.currentAccount?.identity == id)
         #expect(store.currentAccount?.quota != nil)
         #expect(store.problem == nil)
-        #expect(await source.desktopReads == [true])
+        #expect(await source.desktopReads == 1)
     }
 
-    @Test func manualRefreshCanDiscoverTheAccountThroughAClosedDesktopWhenPassiveQuotaIsUnavailable() async throws {
+    @Test func manualRefreshKeepsClosedDesktopClosedWhenQuotaIsUnavailable() async throws {
         let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable, whenOpened: .signedIn(id))
         let source = try NativeQuotaFixture(email: id.email)
         await source.disablePassiveRead()
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
-
-        await store.refresh(force: true, desktopMode: .openIfUnavailable, discoverIfEmpty: true)
-
-        #expect(store.currentAccount?.identity == id && store.accounts.count == 1)
-        #expect(store.currentAccount?.quota?.groups?.first?.buckets.first?.remaining == 80)
-        #expect(await desktop.observations == [false, true])
-        #expect(await source.desktopReads == [false, true])
+        await store.refresh(force: true, discoverIfEmpty: true)
+        #expect(store.accounts.isEmpty && store.quotaProblem != nil)
+        #expect(await desktop.observations == [false])
+        #expect(await source.desktopReads == 1)
     }
 
     @Test func successfulManualRefreshAndFailedBackgroundRefreshKeepTheDesktopClosed() async throws {
@@ -174,14 +171,14 @@ struct NativeQuotaStoreTests {
         let source = try NativeQuotaFixture(email: id.email)
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
 
-        await store.refresh(force: true, desktopMode: .openIfUnavailable)
+        await store.refresh(force: true, discoverIfEmpty: true)
         #expect(store.currentAccount == nil)
         #expect(store.accounts.first { $0.identity == id }?.quota?.groups?.first?.buckets.first?.remaining == 80)
         await source.disablePassiveRead()
         await store.refresh(force: true)
         #expect(store.currentAccount == nil && store.accounts.count == 1)
         #expect(await desktop.observations == [false, false])
-        #expect(await source.desktopReads == [false, false])
+        #expect(await source.desktopReads == 2)
     }
 
     @Test func anUnconfirmedDesktopDoesNotRetryThePassiveReadOrGuessAnAccount() async throws {
@@ -190,11 +187,11 @@ struct NativeQuotaStoreTests {
         await source.disablePassiveRead()
         let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
 
-        await store.refresh(force: true, desktopMode: .openIfUnavailable)
+        await store.refresh(force: true, discoverIfEmpty: true)
         #expect(store.currentAccount == nil && store.accounts.isEmpty)
         #expect(store.quotaProblem == AntigravityQuotaReadError.unavailable.localizedDescription)
-        #expect(await desktop.observations == [false, true])
-        #expect(await source.desktopReads == [false])
+        #expect(await desktop.observations == [false])
+        #expect(await source.desktopReads == 1)
     }
 
     @Test func theDesktopConfirmedAccountStaysPinnedWhenWindowAccessIsLost() async throws {
@@ -250,6 +247,19 @@ struct NativeQuotaStoreTests {
         #expect(store.currentAccount == nil)
     }
 
+    @Test func refreshingCurrentRowKeepsFocusAndReadsAgain() async throws {
+        let current = try #require(AntigravityLoginIdentity("active@example.test"))
+        let desktop = TestAntigravityDesktop(.signedIn(current))
+        let source = try NativeQuotaFixture(email: current.email)
+        let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source)
+        await store.refresh(force: true, discoverIfEmpty: true)
+        try await source.switchTo(current.email)
+        await store.refreshAccount(current)
+        #expect(store.currentAccount?.quota?.minimumRemaining == 64)
+        #expect(await desktop.observations == [false, false])
+        #expect(await source.desktopReads == 2)
+    }
+
     @Test func aRowRefreshCannotAssignAnotherDesktopAccountsQuota() async throws {
         let active = try #require(AntigravityLoginIdentity("active@example.test"))
         let other = try #require(AntigravityLoginIdentity("other@example.test"))
@@ -258,10 +268,10 @@ struct NativeQuotaStoreTests {
         try library.remember(active, at: .now)
         try library.remember(other, at: .now)
         let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.signedIn(active)), quotaSource: source)
-        await store.refresh(force: true, desktopMode: .open, expectedAccount: other)
+        await store.refresh(force: true, expectedAccount: other)
         #expect(await !source.started)
         #expect(store.quotaProblem != nil && store.accounts.allSatisfy { $0.quota == nil })
-        await store.refresh(force: true, desktopMode: .open, expectedAccount: active)
+        await store.refresh(force: true, expectedAccount: active)
         #expect(store.currentAccount?.quota != nil && store.quotaProblem == nil)
         #expect(store.accounts.first { $0.identity == other }?.quota == nil)
     }

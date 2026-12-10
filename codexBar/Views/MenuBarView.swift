@@ -751,9 +751,9 @@ struct MenuBarView: View {
             Task { await GeminiRadarService.shared.refresh() }
             TokenStatsService.antigravity.refresh()
             if case .waiting = antigravity.login {
-                await antigravity.checkDesktop(interactive: true)
+                await antigravity.checkDesktop(interactive: false)
             }
-            await antigravity.refresh(force: true, desktopMode: .openIfUnavailable, discoverIfEmpty: true)
+            await antigravity.refresh(force: true, discoverIfEmpty: true)
             return
         }
         let accountIDs = Set(store.accounts.map(\.id))

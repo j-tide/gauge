@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a6c758193edf72e15af39c7f50b95efee0aaf44b
+          ref: 713db6c5e55ddbd31b2c3c42e9f77c042e61d526
           persist-credentials: false
       - name: Archive the universal app
         run: |
@@ -32,7 +32,8 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --deep --strict --all-architectures "$app"
           for binary in "$app/Contents/MacOS/codexAppBar" "$helper/Contents/MacOS/CodexAppBarNotifier"; do
-            lipo -verify_arch arm64 x86_64 "$binary"
+            archs=$(lipo -archs "$binary")
+            for arch in arm64 x86_64; do [[ " $archs " == *" $arch "* ]]; done
           done
           for bundle in "$app" "$helper"; do
             test "$(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist")" = 20261210

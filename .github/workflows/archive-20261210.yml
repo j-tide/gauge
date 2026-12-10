@@ -1,0 +1,52 @@
+name: Archive Gauge v2026.12.10
+on:
+  push:
+    branches: [ci/39-release-20261210]
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a6c758193edf72e15af39c7f50b95efee0aaf44b
+          persist-credentials: false
+      - name: Archive the universal app
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project codexBar.xcodeproj -scheme codexBar -configuration Release \
+            -destination 'generic/platform=macOS' -archivePath "$RUNNER_TEMP/Gauge.xcarchive" clean archive \
+            'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION=2026.12.10 CURRENT_PROJECT_VERSION=20261210 \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+          app="$RUNNER_TEMP/Gauge.xcarchive/Products/Applications/Gauge.app"
+          helper="$app/Contents/Helpers/CodexAppBarNotifier.app"
+          for arch in arm64 x86_64; do
+            xcrun swiftc -parse-as-library -O -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+              -target "${arch}-apple-macos15.6" -framework AppKit -framework UserNotifications \
+              codexBar/Support/NotificationIPC.swift NotificationHelper/NotificationHelperApp.swift -o "$RUNNER_TEMP/helper-$arch"
+          done
+          lipo -create "$RUNNER_TEMP/helper-arm64" "$RUNNER_TEMP/helper-x86_64" -output "$helper/Contents/MacOS/CodexAppBarNotifier"
+          codesign --force --sign - "$helper"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict --all-architectures "$app"
+          for binary in "$app/Contents/MacOS/codexAppBar" "$helper/Contents/MacOS/CodexAppBarNotifier"; do
+            lipo -verify_arch arm64 x86_64 "$binary"
+          done
+          for bundle in "$app" "$helper"; do
+            test "$(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist")" = 20261210
+            test "$(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist")" = 2026.12.10
+          done
+          mkdir -p dist
+          ditto --norsrc -c -k --keepParent "$app" dist/codexAppBar-v2026.12.10-release.zip
+          unzip -tq dist/*.zip
+          bash scripts/package-dmg.sh "$app" dist/Gauge-v2026.12.10-setup.dmg "Gauge v2026.12.10"
+          cd dist
+          shasum -a 256 *.zip *.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gauge-v2026.12.10-packages
+          path: dist/
+          retention-days: 3
+          compression-level: 0

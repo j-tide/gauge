@@ -419,4 +419,27 @@ struct AntigravityCloudQuotaTests {
         #expect(store.accounts.first(where: { $0.identity == backup })?.quota?.minimumRemaining == 67)
         #expect(await cloud.fetchedEmails == [backup.email])
     }
+
+    @Test func clientConfigurationFailureDoesNotInvalidateUserCredentials() async throws {
+        let client = AntigravityCloudQuotaClient { request in
+            try jsonResponse(request.url!, status: 400, object: ["error": "unauthorized_client"])
+        }
+        await #expect(throws: AntigravityOAuthError.missingClientConfiguration) {
+            _ = try await client.refreshAccessToken(refreshToken: "fixture", config: Self.testOAuthConfig)
+        }
+    }
+
+    @Test func throttlingAndEmptyResponsesNeverBecomeZeroReadings() async throws {
+        let credentials = AntigravityCredentials(email: "user@example.test", accessToken: "token", refreshToken: "fixture",
+                                                 idToken: "", accessTokenExpiresAt: nil, projectId: nil, tokenExpired: false)
+        for status in [429, 200] {
+            let client = AntigravityCloudQuotaClient { request in
+                try jsonResponse(request.url!, status: status, object: ["models": [:]])
+            }
+            let expected: AntigravityCloudQuotaError = status == 429 ? .rateLimited : .invalidResponse
+            await #expect(throws: expected) {
+                _ = try await client.fetchQuota(credentials: credentials, config: Self.testOAuthConfig)
+            }
+        }
+    }
 }

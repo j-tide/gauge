@@ -10,17 +10,20 @@ nonisolated struct AntigravityCloudQuotaResponse: Sendable {
 nonisolated enum AntigravityCloudQuotaError: LocalizedError, Equatable {
     case invalidRefreshToken
     case unauthorized
-    case network(String)
+    case rateLimited
+    case forbidden
     case invalidResponse
 
     var errorDescription: String? {
         switch self {
         case .invalidRefreshToken:
             return L.zh ? "Antigravity 登录凭证已过期或被撤销，请重新授权。" : "Antigravity credentials expired or were revoked. Please reauthorize."
+        case .rateLimited:
+            return L.zh ? "额度查询过于频繁，请稍后重试。" : "Too many quota requests. Try again later."
+        case .forbidden:
+            return L.zh ? "账号无法访问额度，请在 Google 检查账号状态。" : "Quota access denied. Check your Google account."
         case .unauthorized:
             return L.zh ? "Antigravity 授权无效，请重新授权。" : "Antigravity authorization is invalid. Please reauthorize."
-        case .network(let message):
-            return message
         case .invalidResponse:
             return L.zh ? "Antigravity 额度接口返回格式异常。" : "Unexpected response from Antigravity quota API."
         }
@@ -161,6 +164,7 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             isForbidden: false,
             rawTier: assist.rawTier
         )
+        guard quota.hasReadings else { throw AntigravityCloudQuotaError.invalidResponse }
         return AntigravityCloudQuotaResponse(
             observation: AntigravityQuotaObservation(email: email, sampled: sampled, quota: quota),
             accessToken: accessToken,
@@ -207,18 +211,13 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             throw AntigravityCloudQuotaError.invalidResponse
         }
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if http.statusCode == 429 { throw AntigravityCloudQuotaError.rateLimited }
         if let error = json["error"] as? String {
-            if error == "invalid_grant" || error == "unauthorized_client" {
-                throw AntigravityCloudQuotaError.invalidRefreshToken
+            switch error {
+            case "invalid_grant": throw AntigravityCloudQuotaError.invalidRefreshToken
+            case "unauthorized_client", "invalid_client": throw AntigravityOAuthError.missingClientConfiguration
+            default: throw AntigravityCloudQuotaError.invalidResponse
             }
-            if http.statusCode == 400 || http.statusCode == 401 {
-                throw AntigravityCloudQuotaError.invalidRefreshToken
-            }
-            let detail = (json["error_description"] as? String) ?? error
-            throw AntigravityCloudQuotaError.network(detail)
-        }
-        if http.statusCode == 401 {
-            throw AntigravityCloudQuotaError.invalidRefreshToken
         }
         guard (200..<300).contains(http.statusCode),
               let accessToken = json["access_token"] as? String,
@@ -344,6 +343,7 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
                 }
                 if http.statusCode == 401 { throw AntigravityCloudQuotaError.unauthorized }
                 if http.statusCode == 403 { return .forbidden }
+                if http.statusCode == 429 && !hasNext { throw AntigravityCloudQuotaError.rateLimited }
                 if (200..<300).contains(http.statusCode) { return .data(data) }
                 if hasNext && (http.statusCode == 429 || (500..<600).contains(http.statusCode)) {
                     lastError = AntigravityCloudQuotaError.invalidResponse
@@ -555,7 +555,7 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             let fraction: Double?
             if let rawFraction, (0...1).contains(rawFraction) {
                 fraction = rawFraction
-            } else if resetTime != nil {
+            } else if quotaInfo["remainingFraction"] == nil && resetTime != nil {
                 fraction = 0
             } else {
                 fraction = nil

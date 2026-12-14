@@ -32,7 +32,7 @@ flowchart TD
 | --- | --- | --- |
 | Codex 账号与凭证 | `TokenStore` 管理池、活跃文件同步、账号键和凭证修订。OAuth 与导入构建账号，刷新服务提交带修订的结果 | 外部桌面写入也是输入。身份和仍在运行的请求可能过期。见 AccountRefreshRace、OAuthLifecycle |
 | 套餐、额度、订阅 | `CodexQuotaPlan` 决定 Plus 5h；WHAM 解释服务端窗口，live resolver 仅用匹配方案、重置时刻及有效采样进行校正；TokenStore 提交 patch | 7d、无时长旧响应、旧字段迁移、订阅接口缓存分别有语义。见 WeeklyQuota、AccountPlanBadge |
-| Antigravity 身份与额度 | `AntigravityStore` 协调桌面证据和操作生命周期；AccountLibrary 写入账号和历史额度，CredentialStore 保存凭证，QuotaReader、CloudQuotaClient 提供观测 | 已选择账号、官方桌面当前账号、缓存读数各有生命周期。见 AntigravityStore、NativeQuotaStore、Switch、CloudQuota |
+| Antigravity 身份与额度 | `AntigravityStore` 协调桌面证据和操作生命周期；AccountLibrary 写入账号和历史额度，CredentialStore 保存凭证，CloudQuotaClient 独立查询已授权账号的额度，桌面识别仅用于确认当前身份 | 已选择账号、官方桌面当前账号、缓存读数各有生命周期。见 AntigravityStore、CloudRefresh、Switch、CloudQuota |
 | Codex 活动与未读 | Python hook 产生记录；Repository 监视并读取，ReadStateMonitor 提供身份作用域，TaskReadState 管理本地确认，TaskCenterService 发布快照 | SQLite、session index、sidebar order、turn reader 补齐显示，任务标题不得进入通知。TaskCenterCore、CodexReadState、Python hook 测试 |
 | Antigravity 活动 | TaskCenter 消费 DesktopAccess、ActivityIndex 中可核对的桌面/本机证据 | 扫描、未读和切换期间可见性遵守平台规则。见 AntigravityActivityIndex、ConversationActivity |
 | 用量与速度 | 两个 usage index 独占各自 v1 缓存，按各自事件身份去重；TokenStatsService 持有已发布快照。NativeOutputMonitor 和 TokenOutputMeter 管理输出采样 | 日期区间、日分桶、会话并集；速度取连续样本。见 TokenUsageIndex、AntigravityUsage、NativeOutputSample |

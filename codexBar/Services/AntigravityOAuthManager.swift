@@ -86,8 +86,8 @@ nonisolated enum AntigravityOAuthError: LocalizedError, Equatable {
         switch self {
         case .missingClientConfiguration:
             return L.zh
-                ? "尚未配置 Antigravity Google OAuth 客户端凭证，请填写后重试或使用 JSON 导入。"
-                : "Antigravity Google OAuth client credentials are not configured yet. Configure them or import an accounts JSON."
+                ? "请检查 antigravity-oauth.json，使用签发此凭证的 Google OAuth 客户端。"
+                : "Check antigravity-oauth.json and use the Google OAuth client that issued the token."
         case .invalidURL:
             return L.zh ? "无效的 Google 授权地址" : "Invalid Google authorization URL"
         case .noToken:

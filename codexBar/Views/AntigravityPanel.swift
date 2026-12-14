@@ -50,7 +50,7 @@ struct AntigravityPanel: View {
         let displayDate = liveUpdates ? Date() : now
         let allRows = store.orderedAccounts.map { account in
             (account: account, status: account.quota?.availability ?? .unread,
-             isCached: account.quota?.isCached(at: displayDate) ?? false)
+             isCached: account.quota.map { $0.isCached(at: displayDate) || store.quotaError(for: account.identity) != nil } ?? false)
         }
         PopupSection(title: L.zh ? "Antigravity 额度" : "Antigravity quota", spacing: 8) {
             Spacer()
@@ -186,10 +186,9 @@ struct AntigravityPanel: View {
         let isCurrent = store.currentAccount?.identity == account.identity
         let isExpired = store.isTokenExpired(for: account.identity)
         let hasCreds = store.hasCredentials(for: account.identity)
-        let canCloudRefresh = hasCreds && store.hasOAuthConfiguration
-        let canRefresh = canCloudRefresh || isCurrent
-        let needsReauth = store.hasOAuthConfiguration && (isExpired || (!hasCreds && !isCurrent))
-        let isRowRefreshing = store.refreshingAccounts.contains(account.id) || (isCurrent && store.refreshing)
+        let canRefresh = hasCreds && store.hasOAuthConfiguration
+        let needsReauth = store.hasOAuthConfiguration && (isExpired || !hasCreds)
+        let isRowRefreshing = store.refreshingAccounts.contains(account.id)
         let color: Color = if isExpired {
             CodexStatusPalette.warning
         } else {
@@ -223,8 +222,19 @@ struct AntigravityPanel: View {
                            }, switching: store.login == .switching(account.identity),
                            disabled: store.login != .idle || store.isImportingRefreshTokens,
                            removeFromList: true, delete: { store.forget(account.identity) }),
-            issue: isExpired ? .expired : nil, summary: compactQuotaSummary(account, status: status, isExpired: isExpired)
+            issue: isExpired ? .expired : nil,
+            notice: isExpired ? nil : quotaNotice(account, at: date),
+            summary: compactQuotaSummary(account, status: status, isExpired: isExpired)
         )
+    }
+
+    private func quotaNotice(_ account: AntigravityAccount, at date: Date) -> AccountCard.Notice? {
+        let error = store.quotaError(for: account.identity)
+        guard let quota = account.quota, let sampled = quota.observedAt,
+              error != nil || quota.isCached(at: date) else { return nil }
+        let stamp = sampled.formatted(date: .abbreviated, time: .shortened)
+        let text = L.zh ? "缓存 · \(stamp)" : "Cached · \(stamp)"
+        return .init(text: text, symbol: "clock", color: .orange, help: error ?? text)
     }
 
     static func canToggleDetails(isCurrent: Bool, compact: Bool) -> Bool {

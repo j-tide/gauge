@@ -1,5 +1,11 @@
 import Foundation
 
+nonisolated struct AntigravityQuotaObservation: Sendable {
+    let email: String
+    let sampled: Date
+    let quota: AntigravityQuota
+}
+
 nonisolated struct AntigravityCloudQuotaResponse: Sendable {
     let observation: AntigravityQuotaObservation
     let accessToken: String

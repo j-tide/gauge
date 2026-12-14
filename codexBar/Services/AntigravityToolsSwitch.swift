@@ -65,20 +65,6 @@ enum AntigravityToolsSwitch {
         }
     }
 
-    static func verifyQuotaListener(port: UInt16) async throws {
-        let program = try executable().resolvingSymlinksInPath()
-        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: toolsIdentifier)
-        guard let app = apps.first(where: { !$0.isTerminated && $0.executableURL?.resolvingSymlinksInPath() == program }) else {
-            throw AntigravityQuotaReadError.toolsUnavailable
-        }
-        do {
-            try await run(URL(fileURLWithPath: "/usr/sbin/lsof"),
-                          arguments: ["-nP", "-a", "-p", String(app.processIdentifier), "-i4TCP:\(port)", "-sTCP:LISTEN"], timeout: 3)
-        } catch {
-            throw AntigravityQuotaReadError.toolsUnavailable
-        }
-    }
-
     private static func executable() throws -> URL {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let apps = [URL(fileURLWithPath: "/Applications/Antigravity Tools.app"),

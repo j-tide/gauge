@@ -34,7 +34,6 @@ struct MenuBarView: View {
     @ObservedObject var radar = CodexRadarService.shared
     @ObservedObject var antigravity = AntigravityStore.shared
     @ObservedObject var antigravityOAuth = AntigravityOAuthManager.shared
-    @AppStorage(PanelPreferences.toolsQuotaKey) private var toolsQuotaEnabled = false
     @AppStorage(UsagePlatform.selectionKey) private var platform: UsagePlatform = .codex
     @State private var chromeHeight: CGFloat = 108
     @State private var isRefreshing = false
@@ -572,11 +571,6 @@ struct MenuBarView: View {
             }
             .popupGlassButton(iconOnly: true, busy: selectedRefreshing)
             .disabled(selectedRefreshing).help(refreshHelpText)
-            .contextMenu {
-                if platform == .antigravity {
-                    Toggle(L.zh ? "使用本机 Tools 查询当前账号额度" : "Use local Tools for current account quota", isOn: $toolsQuotaEnabled)
-                }
-            }
             .accessibilityLabel(L.refreshUsage)
             .accessibilityValue(selectedRefreshing ? L.refreshing : "")
         }

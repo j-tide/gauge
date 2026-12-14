@@ -459,7 +459,6 @@ extension NativeAntigravityError: LocalizedError {
         case .accountView: return L.zh ? "请在 Antigravity 打开设置 → 账号，然后点击面板右上角的刷新按钮。" : "Open Settings → Account in Antigravity, then use Refresh at the top right of the panel."
         case .needsLogin: return L.zh ? "请在 Antigravity 的 Google 登录页完成授权。" : "Complete Google sign-in in Antigravity."
         case .identityChanged: return L.zh ? "桌面账号已改变，请重新核对后操作。" : "The desktop account changed. Check it before continuing."
-        case .unavailableQuota: return L.zh ? "尚未取得可核对的额度，请在 Antigravity 设置 → 模型查看额度后刷新。" : "Open Models in Antigravity Settings and refresh to read its quota."
         case .commandTimedOut: return L.zh ? "读取 Antigravity 额度超时。" : "Reading Antigravity quota timed out."
         case .activityUnavailable: return L.zh ? "暂时读不到 Antigravity 的本机会话状态。" : "Antigravity’s local conversation status is temporarily unavailable."
         }

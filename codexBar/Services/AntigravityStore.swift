@@ -495,7 +495,7 @@ final class AntigravityStore: ObservableObject {
         let sequence = generation
         readSequence &+= 1
         let read = readSequence
-        guard let session = try? await desktop.observeForQuota(),
+        guard let session = try? await desktop.currentSession(),
               sequence == generation, read == readSequence, !Task.isCancelled else { return }
         switch session {
         case .signedIn(let identity):

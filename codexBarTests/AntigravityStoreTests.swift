@@ -5,17 +5,14 @@ import Testing
 actor TestAntigravityDesktop: AntigravityAccountSurface {
     var evidence: AntigravitySessionEvidence
     private var evidenceWhenOpened: AntigravitySessionEvidence?
-    private let settingsEvidence: AntigravitySessionEvidence?
     private(set) var observations: [Bool] = []
     private var observationError: NativeAntigravityError?
     var requests: [AntigravityLoginIdentity?] = []
     var block = false
     var deferred: CheckedContinuation<AntigravityLoginStep, Never>?
-    init(_ evidence: AntigravitySessionEvidence, whenOpened: AntigravitySessionEvidence? = nil,
-         settingsEvidence: AntigravitySessionEvidence? = nil) {
+    init(_ evidence: AntigravitySessionEvidence, whenOpened: AntigravitySessionEvidence? = nil) {
         self.evidence = evidence
         self.evidenceWhenOpened = whenOpened
-        self.settingsEvidence = settingsEvidence
     }
     func observe(_ mode: AntigravityDesktopObservationMode) async throws -> AntigravitySessionEvidence {
         observations.append(mode == .interactive)
@@ -24,10 +21,6 @@ actor TestAntigravityDesktop: AntigravityAccountSurface {
         case .visibleOnly: return evidence
         case .interactive: return evidenceWhenOpened ?? evidence
         }
-    }
-    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
-        let visible = try await observe(.visibleOnly)
-        return .init(session: settingsEvidence ?? visible)
     }
     func show(_ value: AntigravitySessionEvidence) { evidence = value }
     func setWhenOpened(_ value: AntigravitySessionEvidence?) { evidenceWhenOpened = value }
@@ -59,8 +52,9 @@ struct AntigravityStoreTests {
             .init(email: id.email, accessToken: "fixture-access", refreshToken: "fixture-refresh", idToken: "", expiresAt: start),
             at: start
         )
-        let quota = try AntigravityNativeQuota.display(["Gemini Models", "Weekly Limit Remaining 60%"],
-                                                       sampled: start, verifiedDesktopAccount: id.email).quota
+        let quota = AntigravityQuota(groups: [.init(displayName: "Gemini", buckets: [
+            .init(id: "gemini-weekly", window: "weekly", remainingFraction: 0.6, resetTime: nil)
+        ])], models: nil, lastUpdated: Int64(start.timeIntervalSince1970), subscriptionTier: nil, isForbidden: false)
         try library.setQuota(quota, for: id)
         let offline = AntigravityCloudQuotaClient { _ in throw URLError(.notConnectedToInternet) }
         let store = AntigravityStore(library: library, desktop: desktop,

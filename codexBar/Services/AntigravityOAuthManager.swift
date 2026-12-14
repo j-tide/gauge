@@ -348,7 +348,7 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
         )
     }
 
-    nonisolated private static func fetchUserEmail(accessToken: String, session: URLSession) async throws -> String? {
+    nonisolated static func fetchUserEmail(accessToken: String, session: URLSession) async throws -> String? {
         guard let url = URL(string: userInfoURL) else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -359,5 +359,36 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
             return nil
         }
         return json["email"] as? String
+    }
+}
+
+nonisolated enum AntigravityRefreshTokenImportError: LocalizedError {
+    case noTokens, inProgress
+
+    var errorDescription: String? {
+        switch self {
+        case .noTokens:
+            L.zh ? "未找到以 1// 开头的 Antigravity Refresh Token。" : "No Antigravity refresh token starting with 1// was found."
+        case .inProgress:
+            L.zh ? "正在导入 Refresh Token。" : "Refresh token import is already in progress."
+        }
+    }
+}
+
+nonisolated enum AntigravityRefreshTokenInput {
+    static func tokens(in text: String) -> [String] {
+        // Let the JSON parser handle escaped slash and Unicode sequences before extracting tokens.
+        let normalized: String
+        if let json = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed),
+           let data = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed, .withoutEscapingSlashes, .sortedKeys]) {
+            normalized = String(decoding: data, as: UTF8.self)
+        } else {
+            normalized = text
+        }
+        var seen = Set<String>()
+        return normalized.matches(of: /(?:^|[^A-Za-z0-9_\/-])(1\/\/[A-Za-z0-9_-]+)/).compactMap { match in
+            let token = String(match.output.1)
+            return seen.insert(token).inserted ? token : nil
+        }
     }
 }

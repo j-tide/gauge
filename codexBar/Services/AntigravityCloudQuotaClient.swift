@@ -169,6 +169,17 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
         )
     }
 
+    func verifyRefreshToken(_ token: String, config: AntigravityOAuthConfig) async throws -> AntigravityOAuthTokens {
+        let access = try await refreshAccessToken(refreshToken: token, config: config)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let email = try await AntigravityOAuthManager.fetchUserEmail(accessToken: access.accessToken, session: session) else {
+            throw AntigravityOAuthError.emailUnavailable
+        }
+        return AntigravityOAuthTokens(email: email, accessToken: access.accessToken, refreshToken: token,
+                                      idToken: "", expiresAt: access.expiresAt)
+    }
+
     func refreshAccessToken(refreshToken: String, config: AntigravityOAuthConfig,
                             now: Date = Date()) async throws -> (accessToken: String, expiresAt: Date?) {
         let trimmed = refreshToken.trimmingCharacters(in: .whitespacesAndNewlines)

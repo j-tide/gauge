@@ -400,7 +400,7 @@ final class AntigravityStore: ObservableObject {
 
     func importRefreshTokens(
         _ text: String,
-        verify: ([String]) async throws -> (accounts: Data, verifiedCount: Int) = AntigravityToolsSwitch.importRefreshTokens
+        verify: (String, AntigravityOAuthConfig) async throws -> AntigravityOAuthTokens = AntigravityCloudQuotaClient.shared.verifyRefreshToken
     ) async throws -> (verified: Int, failed: Int) {
         guard login == .idle else { throw AntigravityAccountImportError.loginInProgress }
         guard !isImportingRefreshTokens else { throw AntigravityRefreshTokenImportError.inProgress }
@@ -409,11 +409,24 @@ final class AntigravityStore: ObservableObject {
         isImportingRefreshTokens = true
         defer { isImportingRefreshTokens = false }
 
-        let result = try await verify(tokens)
-        try Task.checkCancellation()
-        _ = try importAccounts(result.accounts)
-        quotaProblem = nil
-        return (result.verifiedCount, tokens.count - result.verifiedCount)
+        guard let config = oauthConfig() else { throw AntigravityOAuthError.missingClientConfiguration }
+        var verified = 0
+        var lastError: Error?
+        for token in tokens {
+            let account: AntigravityOAuthTokens
+            do {
+                account = try await verify(token, config)
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+                continue
+            }
+            try Task.checkCancellation()
+            try commitOAuthAccount(account)
+            verified += 1
+        }
+        if verified == 0, let lastError { throw lastError }
+        return (verified, tokens.count - verified)
     }
 
     func refreshAccount(_ identity: AntigravityLoginIdentity) async {

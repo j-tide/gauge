@@ -73,9 +73,8 @@ final class BackgroundRefresher {
         if usesAntigravity {
             TokenStatsService.antigravity.refreshIfNeeded()
         }
-        async let antigravity: Void = antigravityStore.refresh(
-            discoverIfEmpty: viewingAntigravity, minimumInterval: timer?.timeInterval ?? 300
-        )
+        // The timer already sets the cadence. A second interval check can skip a slightly early tick.
+        async let antigravity: Void = antigravityStore.refresh(discoverIfEmpty: viewingAntigravity)
         await RefreshService.shared.refreshExpiring(store: store)
         await WhamService.shared.refreshAll(store: store)
         await antigravity

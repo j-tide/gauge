@@ -487,7 +487,7 @@ final class AntigravityStore: ObservableObject {
         }
     }
 
-    func refresh(force: Bool = false, discoverIfEmpty: Bool = false, minimumInterval: TimeInterval = 300) async {
+    func refresh(force: Bool = false, discoverIfEmpty: Bool = false, minimumInterval: TimeInterval = 0) async {
         guard !refreshing, login == .idle, enabled || discoverIfEmpty else { return }
         if !force, let lastPassiveRefresh, (0..<minimumInterval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
         lastPassiveRefresh = now()

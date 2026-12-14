@@ -43,6 +43,20 @@ struct CloudRefreshTests {
         #expect(await desktop.requests.isEmpty)
     }
 
+    @Test func timerTickDoesNotDoubleThrottleTheSelectedInterval() async throws {
+        let library = AntigravityAccountLibrary(file: nil)
+        _ = try add(library)
+        var date = Date()
+        let cloud = StubCloudQuotaClient()
+        let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.unavailable),
+                                     cloudClient: cloud, oauthConfig: { [config] in config }, now: { date })
+        await store.refresh()
+        date.addTimeInterval(29.8)
+        await store.refresh()
+        await store.refresh(minimumInterval: 30)
+        #expect(await cloud.fetchedEmails.count == 2)
+    }
+
     @Test func batchErrorsSurviveOtherSuccessAndRecoverIndependently() async throws {
         let library = AntigravityAccountLibrary(file: nil)
         let one = try add(library)

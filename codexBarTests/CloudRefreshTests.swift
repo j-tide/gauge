@@ -85,4 +85,34 @@ struct CloudRefreshTests {
         #expect(library.credentials(for: account)?.refreshToken == "replacement")
         #expect(store.refreshingAccounts.isEmpty)
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GAUGE_TEST_LIVE_CLOUD_QUOTA"] == "1"))
+    func liveCloudRefreshPersistsWithoutDesktop() async throws {
+        let original = AntigravityAccountLibrary()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("accounts.json")
+        let isolated = AntigravityAccountLibrary(file: file)
+        for entry in original.entries {
+            guard let credentials = original.credentials(for: entry.identity), credentials.hasRefreshToken else { continue }
+            _ = try isolated.commitOAuthAccount(.init(email: entry.email, accessToken: "",
+                refreshToken: credentials.refreshToken, idToken: "", expiresAt: nil), at: .now)
+        }
+        try #require(!isolated.entries.isEmpty)
+        let desktop = TestAntigravityDesktop(.unavailable)
+        let store = AntigravityStore(library: isolated, desktop: desktop)
+        await store.refresh(force: true)
+        #expect(store.currentAccount == nil)
+        #expect(await desktop.requests.isEmpty)
+        let refreshSucceeded = store.quotaProblem == nil
+        #expect(refreshSucceeded, "One or more cloud quota requests failed.")
+        let reloaded = AntigravityAccountLibrary(file: file)
+        #expect(reloaded.entries.count == isolated.entries.count)
+        for entry in reloaded.entries {
+            let usable = reloaded.credentials(for: entry.identity)?.isAccessTokenUsable() == true
+            let windows = entry.quota?.groups?.flatMap(\.buckets).filter { $0.remaining != nil }.map(\.window) ?? []
+            #expect(usable)
+            #expect(windows.contains("5h") && windows.contains("weekly"))
+        }
+    }
 }

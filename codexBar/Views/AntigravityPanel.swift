@@ -164,7 +164,7 @@ struct AntigravityPanel: View {
             let interval = (needsDiscovery || hasUnread) ? 30 : visibleRefreshInterval
             // Keep the in-flight quota read alive when the popup closes.
             Task { [store] in
-                await store.refresh(discoverIfEmpty: needsDiscovery, minimumInterval: interval, confirmDesktopIfNeeded: true)
+                await store.refresh(discoverIfEmpty: needsDiscovery, minimumInterval: interval)
             }
         }
         .onDisappear {

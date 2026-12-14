@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import codexAppBar
 
-private actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
+actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
     enum Behavior {
         case quota(remaining: Double, tier: String)
         case invalidGrant
@@ -39,27 +39,6 @@ private actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
                 projectId: "proj-\(credentials.email)"
             )
         }
-    }
-}
-
-private struct FailingNativeQuotaSource: AntigravityQuotaSource {
-    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-        throw AntigravityQuotaReadError.unavailable
-    }
-}
-
-private struct StartupDesktopQuotaSource: AntigravityQuotaSource {
-    let email: String
-
-    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-        throw AntigravityQuotaReadError.unavailable
-    }
-
-    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
-        try AntigravityNativeQuota.statusLine(
-            Data(#"{"email":"\#(email)","quota":{"gemini-weekly":{"remaining_fraction":0.82}}}"#.utf8),
-            sampled: .now
-        )
     }
 }
 
@@ -143,7 +122,6 @@ struct AntigravityCloudQuotaTests {
         let store = AntigravityStore(
             library: library,
             desktop: TestAntigravityDesktop(.signedIn(alpha)),
-            quotaSource: FailingNativeQuotaSource(),
             cloudClient: cloud,
             oauthConfig: { AntigravityOAuthConfig(clientId: "cid", clientSecret: "csec") },
             now: { now }
@@ -181,7 +159,6 @@ struct AntigravityCloudQuotaTests {
         let store = AntigravityStore(
             library: library,
             desktop: TestAntigravityDesktop(.signedOut),
-            quotaSource: FailingNativeQuotaSource(),
             cloudClient: cloud,
             oauthConfig: { AntigravityOAuthConfig(clientId: "cid", clientSecret: "csec") },
             now: { now }
@@ -397,27 +374,27 @@ struct AntigravityCloudQuotaTests {
         let active = try #require(AntigravityLoginIdentity("active@example.test"))
         let backup = try #require(AntigravityLoginIdentity("backup@example.test"))
         let library = AntigravityAccountLibrary(file: nil)
-        try library.remember(active, at: now)
+        _ = try library.commitOAuthAccount(.init(email: active.email, accessToken: "acc", refreshToken: "ref", idToken: "", expiresAt: nil), at: now)
         let _ = try library.commitOAuthAccount(
             AntigravityOAuthTokens(email: backup.email, accessToken: "acc-b", refreshToken: "ref-b", idToken: "", expiresAt: nil),
             at: now
         )
         let cloud = StubCloudQuotaClient()
+        await cloud.set(.quota(remaining: 0.82, tier: "g1-pro-tier"), for: active.email)
         await cloud.set(.quota(remaining: 0.67, tier: "g1-pro-tier"), for: backup.email)
         let store = AntigravityStore(
             library: library,
-            desktop: TestAntigravityDesktop(.unavailable, settingsEvidence: .signedIn(active)),
-            quotaSource: StartupDesktopQuotaSource(email: active.email),
+            desktop: TestAntigravityDesktop(.signedIn(active)),
             cloudClient: cloud,
             oauthConfig: { Self.testOAuthConfig },
             now: { now }
         )
 
-        await store.refresh(minimumInterval: 120, confirmDesktopIfNeeded: true)
+        await store.refresh(minimumInterval: 120)
         #expect(store.currentAccount?.identity == active)
         #expect(store.currentAccount?.quota?.minimumRemaining == 82)
         #expect(store.accounts.first(where: { $0.identity == backup })?.quota?.minimumRemaining == 67)
-        #expect(await cloud.fetchedEmails == [backup.email])
+        #expect(await cloud.fetchedEmails.sorted() == [active.email, backup.email])
     }
 
     @Test func clientConfigurationFailureDoesNotInvalidateUserCredentials() async throws {

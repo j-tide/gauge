@@ -74,7 +74,7 @@ final class BackgroundRefresher {
             TokenStatsService.antigravity.refreshIfNeeded()
         }
         async let antigravity: Void = antigravityStore.refresh(
-            discoverIfEmpty: viewingAntigravity, confirmDesktopIfNeeded: usesAntigravity
+            discoverIfEmpty: viewingAntigravity, minimumInterval: timer?.timeInterval ?? 300
         )
         await RefreshService.shared.refreshExpiring(store: store)
         await WhamService.shared.refreshAll(store: store)

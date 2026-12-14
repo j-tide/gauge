@@ -526,8 +526,7 @@ struct MenuBarView: View {
                         lastVisibleRefresh = tickDate
                         TokenStatsService.antigravity.refreshIfNeeded()
                         Task {
-                            await antigravity.refresh(discoverIfEmpty: true, minimumInterval: refreshFrequency.selection.interval,
-                                                       confirmDesktopIfNeeded: true)
+                            await antigravity.refresh(discoverIfEmpty: true, minimumInterval: refreshFrequency.selection.interval)
                         }
                     }
                     continue
@@ -809,6 +808,7 @@ struct MenuBarView: View {
     private func importAntigravityRefreshTokens(_ text: String) async -> String? {
         do {
             let result = try await antigravity.importRefreshTokens(text)
+            Task { await antigravity.refresh(force: true) }
             if platform == .antigravity {
                 showError = nil
                 showSuccess = if result.failed > 0 {

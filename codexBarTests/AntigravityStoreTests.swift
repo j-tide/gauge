@@ -51,7 +51,7 @@ actor TestAntigravityDesktop: AntigravityAccountSurface {
 struct AntigravityStoreTests {
     @Test func repeatedPassiveRefreshKeepsCachedQuotaWhenOfflineWithoutStartingLogin() async throws {
         let id = try #require(AntigravityLoginIdentity("desktop@example.test"))
-        let desktop = TestAntigravityDesktop(.unavailable, settingsEvidence: .signedIn(id))
+        let desktop = TestAntigravityDesktop(.signedIn(id))
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         var now = start
         let library = AntigravityAccountLibrary(file: nil)
@@ -62,16 +62,15 @@ struct AntigravityStoreTests {
         let quota = try AntigravityNativeQuota.display(["Gemini Models", "Weekly Limit Remaining 60%"],
                                                        sampled: start, verifiedDesktopAccount: id.email).quota
         try library.setQuota(quota, for: id)
-        let closed = AntigravityDesktopAccess(bundleIdentifier: "test.gauge.absent-desktop", receiverRequirement: "identifier \"test.gauge.absent-desktop\"")
         let offline = AntigravityCloudQuotaClient { _ in throw URLError(.notConnectedToInternet) }
-        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: AntigravityQuotaReader(desktop: closed),
+        let store = AntigravityStore(library: library, desktop: desktop,
                                      cloudClient: offline, oauthConfig: { .init(clientId: "fixture", clientSecret: "fixture") },
                                      now: { now })
 
         // Initial launch, background tick after sleep, then repeated panel refreshes.
         for delay in [0, 8 * 3600, 8 * 3600 + 30, 8 * 3600 + 60] {
             now = start.addingTimeInterval(Double(delay))
-            await store.refresh(minimumInterval: 30, confirmDesktopIfNeeded: true)
+            await store.refresh(minimumInterval: 30)
             #expect(store.currentAccount?.identity == id)
             #expect(store.currentAccount?.quota == quota)
             #expect(store.login == .idle)
@@ -86,8 +85,10 @@ struct AntigravityStoreTests {
         let cli = try #require(AntigravityLoginIdentity("cli@example.test"))
         let desktopIdentity = try #require(AntigravityLoginIdentity("desktop@example.test"))
         let desktop = TestAntigravityDesktop(.unavailable)
-        let source = try NativeQuotaFixture(email: cli.email)
-        let store = AntigravityStore(library: .init(file: nil), desktop: desktop, quotaSource: source, oauthConfig: { nil })
+        let library = AntigravityAccountLibrary(file: nil)
+        _ = try library.commitOAuthAccount(.init(email: cli.email, accessToken: "a", refreshToken: "r", idToken: "", expiresAt: nil), at: .now)
+        let store = AntigravityStore(library: library, desktop: desktop, cloudClient: StubCloudQuotaClient(),
+                                     oauthConfig: { .init(clientId: "id", clientSecret: "secret") })
 
         await store.refresh(force: true, discoverIfEmpty: true)
         #expect(store.currentAccount == nil)
@@ -100,7 +101,7 @@ struct AntigravityStoreTests {
         await store.refresh(force: true)
         #expect(store.currentAccount?.identity == desktopIdentity)
         #expect(store.currentAccount?.quota == nil)
-        #expect(store.quotaProblem == AntigravityQuotaReadError.mismatchedAccount.localizedDescription)
+        #expect(store.quotaError(for: desktopIdentity) != nil)
     }
 
     @Test func registeringCurrentAccountAndWaitingForTheRequestedIdentity() async throws {

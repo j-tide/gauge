@@ -28,29 +28,20 @@ nonisolated enum AntigravityDesktopObservationMode: Sendable {
     case visibleOnly, interactive
 }
 
-nonisolated struct AntigravityStartupQuotaEvidence: Sendable {
-    let session: AntigravitySessionEvidence
-    var quotaLabels: [String]? = nil
-}
-
 nonisolated protocol AntigravityAccountSurface: Sendable {
     func observe(_ mode: AntigravityDesktopObservationMode) async throws -> AntigravitySessionEvidence
-    func observeForQuota() async throws -> AntigravitySessionEvidence
-    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence
+    func currentSession() async throws -> AntigravitySessionEvidence
     func beginLogin(target: AntigravityLoginIdentity?, replacing: AntigravityLoginIdentity?) async throws -> AntigravityLoginStep
     func focusAuthorizationCode() async throws -> Bool
     func submitAuthorizationCode(_ code: String) async throws
 }
 
 nonisolated extension AntigravityAccountSurface {
-    func observeForQuota() async throws -> AntigravitySessionEvidence { try await observe(.visibleOnly) }
-    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
-        .init(session: try await observe(.visibleOnly))
-    }
+    func currentSession() async throws -> AntigravitySessionEvidence { try await observe(.visibleOnly) }
 }
 
 nonisolated enum NativeAntigravityError: Error, Equatable {
-    case missingDesktop, accessibility, accountView, needsLogin, identityChanged, unavailableQuota, commandTimedOut, activityUnavailable
+    case missingDesktop, accessibility, accountView, needsLogin, identityChanged, commandTimedOut, activityUnavailable
 }
 
 nonisolated enum AntigravityAccountLabels {

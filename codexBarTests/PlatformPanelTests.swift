@@ -34,7 +34,7 @@ struct PlatformPanelTests {
         try library.remember(identity, at: now)
         try library.setQuota(reading.quota, for: identity)
         let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.signedIn(identity)),
-                                     quotaSource: FixedQuotaSource(reading: reading), now: { now })
+                                     now: { now })
         await store.refresh(force: true)
 
         func content(platform: UsagePlatform, reduceMotion: Bool = false) -> some View {
@@ -105,13 +105,5 @@ struct PlatformPanelTests {
             }
         }
         return longest
-    }
-
-    private struct FixedQuotaSource: AntigravityQuotaSource {
-        let reading: AntigravityQuotaObservation
-
-        nonisolated func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-            reading
-        }
     }
 }

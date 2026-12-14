@@ -34,7 +34,6 @@ struct MenuBarView: View {
     @ObservedObject var radar = CodexRadarService.shared
     @ObservedObject var antigravity = AntigravityStore.shared
     @ObservedObject var antigravityOAuth = AntigravityOAuthManager.shared
-    @AppStorage(PanelPreferences.toolsQuotaKey) private var toolsQuotaEnabled = false
     @AppStorage(UsagePlatform.selectionKey) private var platform: UsagePlatform = .codex
     @State private var chromeHeight: CGFloat = 108
     @State private var isRefreshing = false
@@ -526,8 +525,7 @@ struct MenuBarView: View {
                         lastVisibleRefresh = tickDate
                         TokenStatsService.antigravity.refreshIfNeeded()
                         Task {
-                            await antigravity.refresh(discoverIfEmpty: true, minimumInterval: refreshFrequency.selection.interval,
-                                                       confirmDesktopIfNeeded: true)
+                            await antigravity.refresh(discoverIfEmpty: true, minimumInterval: refreshFrequency.selection.interval)
                         }
                     }
                     continue
@@ -573,11 +571,6 @@ struct MenuBarView: View {
             }
             .popupGlassButton(iconOnly: true, busy: selectedRefreshing)
             .disabled(selectedRefreshing).help(refreshHelpText)
-            .contextMenu {
-                if platform == .antigravity {
-                    Toggle(L.zh ? "使用本机 Tools 查询当前账号额度" : "Use local Tools for current account quota", isOn: $toolsQuotaEnabled)
-                }
-            }
             .accessibilityLabel(L.refreshUsage)
             .accessibilityValue(selectedRefreshing ? L.refreshing : "")
         }
@@ -809,6 +802,7 @@ struct MenuBarView: View {
     private func importAntigravityRefreshTokens(_ text: String) async -> String? {
         do {
             let result = try await antigravity.importRefreshTokens(text)
+            Task { await antigravity.refresh(force: true) }
             if platform == .antigravity {
                 showError = nil
                 showSuccess = if result.failed > 0 {

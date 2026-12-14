@@ -42,8 +42,9 @@ struct AntigravitySwitchTests {
         let desktop = TestAntigravityDesktop(.signedIn(current))
         let library = AntigravityAccountLibrary(file: nil)
         try library.remember(target, at: .now)
-        let source = try NativeQuotaFixture(email: target.email)
-        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
+        _ = try library.commitOAuthAccount(.init(email: target.email, accessToken: "a", refreshToken: "r", idToken: "", expiresAt: nil), at: .now)
+        let store = AntigravityStore(library: library, desktop: desktop, cloudClient: StubCloudQuotaClient(),
+                                     oauthConfig: { .init(clientId: "id", clientSecret: "secret") },
                                      switchWithTools: { _ in await desktop.show(.authorizationCode) },
                                      switchConfirmationTimeout: .zero)
         await store.checkDesktop(interactive: false)
@@ -63,9 +64,7 @@ struct AntigravitySwitchTests {
         let desktop = TestAntigravityDesktop(.unavailable)
         let library = AntigravityAccountLibrary(file: nil)
         try library.remember(target, at: .now)
-        let source = try NativeQuotaFixture(email: target.email)
-        await source.disablePassiveRead()
-        let store = AntigravityStore(library: library, desktop: desktop, quotaSource: source,
+        let store = AntigravityStore(library: library, desktop: desktop,
                                      switchWithTools: { _ in await desktop.show(.signedIn(target)) })
         await store.switchAccount(to: target)
         await desktop.show(.unavailable)
@@ -73,7 +72,7 @@ struct AntigravitySwitchTests {
 
         #expect(store.currentAccount?.identity == target)
         #expect(store.problem == nil)
-        #expect(store.quotaProblem == AntigravityQuotaReadError.unavailable.localizedDescription)
+        #expect(store.quotaError(for: target) != nil)
     }
 
     @Test func missingSavedSessionLeavesTheCurrentAccountSignedIn() async throws {
@@ -148,7 +147,7 @@ struct AntigravitySwitchTests {
         #expect(store.verified == nil)
     }
 
-    @Test func unconfiguredOAuthFallsBackToNativeSwitchGuidanceAndPersistsCustomConfig() async throws {
+    @Test func unconfiguredOAuthShowsImportGuidanceAndPersistsCustomConfig() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("oauth.json")
@@ -169,7 +168,7 @@ struct AntigravitySwitchTests {
         )
         #expect(!unconfiguredStore.hasOAuthConfiguration)
         await unconfiguredStore.refreshAccount(beta)
-        #expect(unconfiguredStore.quotaProblem?.contains("切换") == true || unconfiguredStore.quotaProblem?.contains("Switch") == true)
+        #expect(unconfiguredStore.quotaProblem?.contains("导入") == true || unconfiguredStore.quotaProblem?.contains("Import") == true)
         #expect(unconfiguredStore.quotaProblem?.contains("Client ID") != true)
 
         let configuredStore = AntigravityStore(

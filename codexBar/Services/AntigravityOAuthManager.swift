@@ -86,8 +86,8 @@ nonisolated enum AntigravityOAuthError: LocalizedError, Equatable {
         switch self {
         case .missingClientConfiguration:
             return L.zh
-                ? "尚未配置 Antigravity Google OAuth 客户端凭证，请填写后重试或使用 JSON 导入。"
-                : "Antigravity Google OAuth client credentials are not configured yet. Configure them or import an accounts JSON."
+                ? "请检查 antigravity-oauth.json，使用签发此凭证的 Google OAuth 客户端。"
+                : "Check antigravity-oauth.json and use the Google OAuth client that issued the token."
         case .invalidURL:
             return L.zh ? "无效的 Google 授权地址" : "Invalid Google authorization URL"
         case .noToken:
@@ -348,7 +348,7 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
         )
     }
 
-    nonisolated private static func fetchUserEmail(accessToken: String, session: URLSession) async throws -> String? {
+    nonisolated static func fetchUserEmail(accessToken: String, session: URLSession) async throws -> String? {
         guard let url = URL(string: userInfoURL) else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
@@ -359,5 +359,36 @@ final class AntigravityOAuthManager: NSObject, ObservableObject {
             return nil
         }
         return json["email"] as? String
+    }
+}
+
+nonisolated enum AntigravityRefreshTokenImportError: LocalizedError {
+    case noTokens, inProgress
+
+    var errorDescription: String? {
+        switch self {
+        case .noTokens:
+            L.zh ? "未找到以 1// 开头的 Antigravity Refresh Token。" : "No Antigravity refresh token starting with 1// was found."
+        case .inProgress:
+            L.zh ? "正在导入 Refresh Token。" : "Refresh token import is already in progress."
+        }
+    }
+}
+
+nonisolated enum AntigravityRefreshTokenInput {
+    static func tokens(in text: String) -> [String] {
+        // Let the JSON parser handle escaped slash and Unicode sequences before extracting tokens.
+        let normalized: String
+        if let json = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed),
+           let data = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed, .withoutEscapingSlashes, .sortedKeys]) {
+            normalized = String(decoding: data, as: UTF8.self)
+        } else {
+            normalized = text
+        }
+        var seen = Set<String>()
+        return normalized.matches(of: /(?:^|[^A-Za-z0-9_\/-])(1\/\/[A-Za-z0-9_-]+)/).compactMap { match in
+            let token = String(match.output.1)
+            return seen.insert(token).inserted ? token : nil
+        }
     }
 }

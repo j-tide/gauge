@@ -44,13 +44,20 @@ final class AntigravityStore: ObservableObject {
     var needsAccessibilityPermission: Bool { desktopProblem == .native(.accessibility) }
     @Published private(set) var refreshing = false
     @Published private(set) var refreshingAccounts: Set<String> = []
-    @Published private(set) var quotaProblem: String?
+    @Published private var quotaErrors: [AntigravityLoginIdentity: String] = [:]
+    var quotaProblem: String? {
+        orderedAccounts.lazy.compactMap { account in
+            self.quotaErrors[account.identity].map { "\(account.displayName) · \($0)" }
+        }.first
+    }
+
+    func quotaError(for identity: AntigravityLoginIdentity) -> String? { quotaErrors[identity] }
+
     @Published private(set) var sendingCode = false
     @Published private(set) var verifyingLogin = false
     @Published private(set) var isImportingRefreshTokens = false
     private let library: AntigravityAccountLibrary
     private let desktop: any AntigravityAccountSurface
-    private let quotaSource: any AntigravityQuotaSource
     private let cloudClient: any AntigravityAccountQuotaClient
     private let oauthConfig: @Sendable () -> AntigravityOAuthConfig?
     private let switchWithTools: @MainActor (AntigravityLoginIdentity) async throws -> Void
@@ -70,7 +77,6 @@ final class AntigravityStore: ObservableObject {
 
     init(library: AntigravityAccountLibrary? = nil,
          desktop: any AntigravityAccountSurface = AntigravityDesktopAccess.shared,
-         quotaSource: any AntigravityQuotaSource = AntigravityQuotaReader.shared,
          cloudClient: any AntigravityAccountQuotaClient = AntigravityCloudQuotaClient.shared,
          oauthConfig: @escaping @Sendable () -> AntigravityOAuthConfig? = { AntigravityOAuthConfigStore.load() },
          switchWithTools: @escaping @MainActor (AntigravityLoginIdentity) async throws -> Void = AntigravityToolsSwitch.switchAccount,
@@ -79,7 +85,6 @@ final class AntigravityStore: ObservableObject {
         let library = library ?? AntigravityAccountLibrary()
         self.library = library
         self.desktop = desktop
-        self.quotaSource = quotaSource
         self.cloudClient = cloudClient
         self.oauthConfig = oauthConfig
         self.switchWithTools = switchWithTools
@@ -287,14 +292,12 @@ final class AntigravityStore: ObservableObject {
         if needsAccessibilityPermission {
             verified = nil
             verifiedAt = nil
-            quotaProblem = nil
         }
     }
 
     private func accept(_ identity: AntigravityLoginIdentity) throws {
         try library.remember(identity, at: now())
         if accounts != library.entries { accounts = library.entries }
-        if verified != identity { quotaProblem = nil }
         verified = identity
         verifiedAt = now()
         desktopVerification = .confirmed
@@ -368,6 +371,7 @@ final class AntigravityStore: ObservableObject {
         guard login == .idle else { return }
         do {
             try library.forget(identity)
+            quotaErrors[identity] = nil
             readSequence &+= 1
             accounts = library.entries
             if verified == identity { verified = nil; verifiedAt = nil }
@@ -385,7 +389,7 @@ final class AntigravityStore: ObservableObject {
     func commitOAuthAccount(_ tokens: AntigravityOAuthTokens, replacing expected: AntigravityLoginIdentity? = nil) throws -> AntigravityLoginIdentity {
         let identity = try library.commitOAuthAccount(tokens, replacing: expected, at: now())
         if accounts != library.entries { accounts = library.entries }
-        quotaProblem = nil
+        quotaErrors[identity] = nil
         objectWillChange.send()
         return identity
     }
@@ -400,7 +404,7 @@ final class AntigravityStore: ObservableObject {
 
     func importRefreshTokens(
         _ text: String,
-        verify: ([String]) async throws -> (accounts: Data, verifiedCount: Int) = AntigravityToolsSwitch.importRefreshTokens
+        verify: (String, AntigravityOAuthConfig) async throws -> AntigravityOAuthTokens = AntigravityCloudQuotaClient.shared.verifyRefreshToken
     ) async throws -> (verified: Int, failed: Int) {
         guard login == .idle else { throw AntigravityAccountImportError.loginInProgress }
         guard !isImportingRefreshTokens else { throw AntigravityRefreshTokenImportError.inProgress }
@@ -409,166 +413,114 @@ final class AntigravityStore: ObservableObject {
         isImportingRefreshTokens = true
         defer { isImportingRefreshTokens = false }
 
-        let result = try await verify(tokens)
-        try Task.checkCancellation()
-        _ = try importAccounts(result.accounts)
-        quotaProblem = nil
-        return (result.verifiedCount, tokens.count - result.verifiedCount)
+        guard let config = oauthConfig() else { throw AntigravityOAuthError.missingClientConfiguration }
+        var verified = 0
+        var lastError: Error?
+        for token in tokens {
+            let account: AntigravityOAuthTokens
+            do {
+                account = try await verify(token, config)
+            } catch {
+                try Task.checkCancellation()
+                lastError = error
+                continue
+            }
+            try Task.checkCancellation()
+            try commitOAuthAccount(account)
+            verified += 1
+        }
+        if verified == 0, let lastError { throw lastError }
+        return (verified, tokens.count - verified)
     }
 
     func refreshAccount(_ identity: AntigravityLoginIdentity) async {
         guard !refreshingAccounts.contains(identity.email) else { return }
-        if let creds = library.credentials(for: identity), creds.hasRefreshToken, let config = oauthConfig() {
-            await refreshCredentialedAccount(identity, config: config)
+        guard let creds = library.credentials(for: identity), creds.hasRefreshToken else {
+            quotaErrors[identity] = L.zh ? "请导入账号凭证或重新授权。" : "Import credentials or reauthorize this account."
             return
         }
-        if identity == verified {
-            await refresh(force: true, expectedAccount: identity)
+        guard let config = oauthConfig() else {
+            quotaErrors[identity] = AntigravityOAuthError.missingClientConfiguration.localizedDescription
             return
-        }
-        if hasOAuthConfiguration {
-            quotaProblem = L.zh
-                ? "该账号尚未保存本地登录凭证，请点击「重新授权」或「切换」后再刷新。"
-                : "This account has no local sign-in credentials yet. Reauthorize or switch to it to refresh."
-        } else {
-            quotaProblem = L.zh
-                ? "请先点击「切换」在 Antigravity 中登录该账号后再刷新额度。"
-                : "Switch to this account in Antigravity before refreshing its quota."
-        }
-    }
-
-    @discardableResult
-    private func refreshCredentialedAccount(_ identity: AntigravityLoginIdentity, config: AntigravityOAuthConfig) async -> Bool {
-        guard !refreshingAccounts.contains(identity.email),
-              let creds = library.credentials(for: identity),
-              creds.hasRefreshToken else {
-            return false
         }
         refreshingAccounts.insert(identity.email)
         defer { refreshingAccounts.remove(identity.email) }
         do {
             let response = try await cloudClient.fetchQuota(credentials: creds, config: config, sampled: now())
             guard accounts.contains(where: { $0.identity == identity }),
-                  library.credentials(for: identity) == creds, !Task.isCancelled else { return false }
+                  library.credentials(for: identity) == creds, !Task.isCancelled else { return }
+            guard AntigravityLoginIdentity(response.observation.email) == identity else {
+                throw AntigravityCloudQuotaError.invalidResponse
+            }
             if response.accessToken != creds.accessToken
                 || response.projectId != creds.projectId
                 || response.accessTokenExpiresAt != creds.accessTokenExpiresAt
                 || creds.tokenExpired {
-                try? library.updateAccessToken(
+                try library.updateAccessToken(
                     response.accessToken,
                     expiresAt: response.accessTokenExpiresAt,
                     projectId: response.projectId,
                     for: identity
                 )
             }
+            guard response.observation.quota.isForbidden != true else {
+                throw AntigravityCloudQuotaError.forbidden
+            }
+            // Model reset dates cannot reliably distinguish weekly and five-hour windows.
+            if response.usedModelFallback,
+               let previous = accounts.first(where: { $0.identity == identity })?.quota,
+               previous.groups?.contains(where: { group in
+                   let windows = Set(group.buckets.map(\.windowLabel))
+                   return windows.contains("5h") && windows.contains("7d")
+               }) == true {
+                throw AntigravityCloudQuotaError.summaryUnavailable
+            }
             try library.setQuota(response.observation.quota, for: identity)
             if accounts != library.entries { accounts = library.entries }
-            quotaProblem = nil
-            return true
-        } catch AntigravityCloudQuotaError.invalidRefreshToken, AntigravityCloudQuotaError.unauthorized {
-            guard library.credentials(for: identity) == creds, !Task.isCancelled else { return false }
-            try? library.markTokenExpired(for: identity)
-            objectWillChange.send()
-            quotaProblem = AntigravityCloudQuotaError.invalidRefreshToken.localizedDescription
-            return false
+            quotaErrors[identity] = nil
         } catch {
-            if library.credentials(for: identity) == creds, !Task.isCancelled { quotaProblem = error.localizedDescription }
-            return false
+            guard !Task.isCancelled, library.credentials(for: identity)?.refreshToken == creds.refreshToken else { return }
+            if error as? AntigravityCloudQuotaError == .invalidRefreshToken {
+                try? library.markTokenExpired(for: identity)
+            }
+            quotaErrors[identity] = error.localizedDescription
         }
     }
 
-    func refresh(force: Bool = false, expectedAccount: AntigravityLoginIdentity? = nil,
-                 discoverIfEmpty: Bool = false, minimumInterval: TimeInterval? = nil, confirmDesktopIfNeeded: Bool = false) async {
+    func refresh(force: Bool = false, discoverIfEmpty: Bool = false, minimumInterval: TimeInterval = 0) async {
         guard !refreshing, login == .idle, enabled || discoverIfEmpty else { return }
-        let needsStartupRefresh = confirmDesktopIfNeeded && expectedAccount == nil
-            && verified == nil && desktopVerification != .pendingSwitch
-        let interval: TimeInterval = minimumInterval ?? ((discoverIfEmpty && accounts.isEmpty) ? 30 : 300)
-        if !force {
-            if let lastPassiveRefresh, (0..<interval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
-            if !needsStartupRefresh, lastPassiveRefresh == nil, minimumInterval != nil, let latest = fetchedAt,
-               (0..<interval).contains(now().timeIntervalSince(latest)) {
-                lastPassiveRefresh = latest
-                return
-            }
-        }
-        if !needsStartupRefresh {
-            lastPassiveRefresh = now()
-        }
+        if !force, let lastPassiveRefresh, (0..<minimumInterval).contains(now().timeIntervalSince(lastPassiveRefresh)) { return }
+        lastPassiveRefresh = now()
         refreshing = true
-        let token = generation
+        let sequence = generation
+        defer { if sequence == generation { refreshing = false } }
+        // Desktop evidence controls only the current-account badge, never the quota source.
+        async let desktopCheck: Void = updateDesktopIdentity()
+        await refreshCloudAccounts(force: force, sequence: sequence)
+        await desktopCheck
+    }
+
+    private func updateDesktopIdentity() async {
+        let sequence = generation
         readSequence &+= 1
         let read = readSequence
-        func stillValid() -> Bool { token == generation && read == readSequence && login == .idle && !Task.isCancelled }
-        defer { if token == generation { refreshing = false } }
-        if needsStartupRefresh {
-            let outcome = await refreshStartupAccount(stillValid: stillValid)
-            if outcome.throttleNextPassiveRefresh, stillValid() {
-                lastPassiveRefresh = now()
-            }
-            await refreshCloudAccounts(excluding: outcome.refreshedViaDesktop, stillValid: stillValid)
-            return
-        }
-
-        var refreshedViaDesktop: AntigravityLoginIdentity?
-        let evidence: AntigravitySessionEvidence
-        var desktopFailure: Error?
-        do { evidence = try await desktop.observeForQuota() }
-        catch { evidence = .unavailable; desktopFailure = error }
-        guard stillValid() else { return }
-        let desktopIdentity: AntigravityLoginIdentity?
-        switch evidence {
+        guard let session = try? await desktop.currentSession(),
+              sequence == generation, read == readSequence, !Task.isCancelled else { return }
+        switch session {
+        case .signedIn(let identity):
+            do { try accept(identity) } catch { recordDesktopError(error) }
         case .signedOut, .authorizationCode:
             verified = nil
             verifiedAt = nil
-            quotaProblem = nil
             if desktopVerification != .pendingSwitch { desktopProblem = .native(.needsLogin) }
-            desktopIdentity = nil
-        case .signedIn(let id): desktopIdentity = id
-        case .unavailable: desktopIdentity = nil
+        case .unavailable: break
         }
-        if evidence != .signedOut && evidence != .authorizationCode {
-            do {
-                if let desktopIdentity {
-                    try accept(desktopIdentity)
-                    if let expectedAccount, expectedAccount != desktopIdentity { throw AntigravityQuotaReadError.mismatchedAccount }
-                }
-                let snapshot = try await quotaSource.read(expected: desktopIdentity)
-                guard stillValid() else { return }
-                let confirmedIdentity = desktopIdentity ?? (desktopVerification == .confirmed ? verified : nil)
-                guard let identity = AntigravityLoginIdentity(snapshot.email),
-                      confirmedIdentity == nil || confirmedIdentity == identity else { throw AntigravityQuotaReadError.mismatchedAccount }
-                if let expectedAccount, expectedAccount != identity { throw AntigravityQuotaReadError.mismatchedAccount }
-                if confirmedIdentity == nil, desktopVerification != .pendingSwitch {
-                    try library.remember(identity, at: now())
-                }
-                try library.setQuota(snapshot.quota, for: identity)
-                if accounts != library.entries { accounts = library.entries }
-                quotaProblem = nil
-                refreshedViaDesktop = identity
-            } catch {
-                guard stillValid() else { return }
-                let hasConfirmedDesktop = desktopVerification == .confirmed && verified != nil
-                if desktopIdentity == nil, !hasConfirmedDesktop, desktopVerification != .pendingSwitch {
-                    verified = nil
-                    verifiedAt = nil
-                    desktopProblem = desktopFailure.map(DesktopProblem.init)
-                }
-                quotaProblem = desktopProblem == nil ? error.localizedDescription : nil
-            }
-        }
-
-        guard expectedAccount == nil else { return }
-        await refreshCloudAccounts(excluding: refreshedViaDesktop, stillValid: stillValid)
     }
 
-    private func refreshCloudAccounts(excluding refreshedViaDesktop: AntigravityLoginIdentity?, stillValid: () -> Bool) async {
-        guard stillValid(), let config = oauthConfig() else { return }
+    private func refreshCloudAccounts(force: Bool, sequence: Int) async {
         let targets = accounts.map(\.identity).filter { identity in
-            identity != refreshedViaDesktop
-                && library.hasCredentials(for: identity)
-                && !library.isTokenExpired(for: identity)
+            force || !library.isTokenExpired(for: identity)
         }
-        guard !targets.isEmpty else { return }
         let maxConcurrency = 5
         await withTaskGroup(of: Void.self) { group in
             var index = 0
@@ -576,59 +528,17 @@ final class AntigravityStore: ObservableObject {
                 let identity = targets[index]
                 index += 1
                 group.addTask { @MainActor in
-                    _ = await self.refreshCredentialedAccount(identity, config: config)
+                    await self.refreshAccount(identity)
                 }
             }
             while await group.next() != nil {
-                guard stillValid(), index < targets.count else { continue }
+                guard sequence == generation, !Task.isCancelled else { group.cancelAll(); return }
+                guard index < targets.count else { continue }
                 let identity = targets[index]
                 index += 1
                 group.addTask { @MainActor in
-                    _ = await self.refreshCredentialedAccount(identity, config: config)
+                    await self.refreshAccount(identity)
                 }
-            }
-        }
-    }
-
-    private struct StartupRefreshOutcome {
-        let refreshedViaDesktop: AntigravityLoginIdentity?
-        let throttleNextPassiveRefresh: Bool
-    }
-
-    private func refreshStartupAccount(stillValid: () -> Bool) async -> StartupRefreshOutcome {
-        var confirmed: AntigravityLoginIdentity?
-        do {
-            let evidence = try await desktop.startupQuotaEvidence()
-            guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
-            switch evidence.session {
-            case .unavailable:
-                if needsAccessibilityPermission { desktopProblem = nil }
-                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false)
-            case .signedOut, .authorizationCode:
-                desktopProblem = .native(.needsLogin)
-                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: true)
-            case .signedIn(let identity):
-                confirmed = identity
-                let snapshot = try await quotaSource.readStartupQuota(expected: identity, desktopLabels: evidence.quotaLabels)
-                guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
-                guard AntigravityLoginIdentity(snapshot.email) == identity else { throw AntigravityQuotaReadError.mismatchedAccount }
-                guard snapshot.quota.hasGeminiReadings else { throw AntigravityQuotaReadError.unavailable }
-                try library.remember(identity, at: now())
-                try library.setQuota(snapshot.quota, for: identity)
-                try accept(identity)
-                quotaProblem = nil
-                return .init(refreshedViaDesktop: identity, throttleNextPassiveRefresh: true)
-            }
-        } catch {
-            guard stillValid() else { return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false) }
-            if let confirmed, (error as? NativeAntigravityError) != .identityChanged {
-                // Only the desktop-confirmed account can supply a last-known reading.
-                try? accept(confirmed)
-                quotaProblem = error.localizedDescription
-                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: false)
-            } else {
-                recordDesktopError(error)
-                return .init(refreshedViaDesktop: nil, throttleNextPassiveRefresh: needsAccessibilityPermission)
             }
         }
     }

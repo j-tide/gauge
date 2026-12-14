@@ -21,7 +21,7 @@
 
 点击弹窗右上角的 Codex / Antigravity 切换平台，顶部菜单栏的额度进度条会随之切换。上次更新时间显示在切换按钮左侧。底栏的「已用 / 剩余」控制进度条显示的数值。
 
-在 Antigravity 页底栏点「添加」。Gauge 会打开官方桌面的账号设置，识别当前账号，或发起官方 Google 登录。若缺少辅助功能权限，按面板提示在系统设置中允许 Gauge，授权后会继续刚才的操作。点已保存账号的「切换」会调用本机 Antigravity Tools；请先在 Tools 中添加并授权目标账号。官方桌面显示目标邮箱后，Gauge 才会将它标为当前账号。[Google 登录说明](https://antigravity.google/docs/install/)
+在 Antigravity 页底栏点「添加」。已配置 OAuth 时，Gauge 会在浏览器中发起 Google 授权。未配置时，Gauge 可通过官方桌面识别账号，但仅识别邮箱无法刷新云端额度。若缺少辅助功能权限，按面板提示在系统设置中允许 Gauge，授权后会继续刚才的操作。点已保存账号的「切换」会调用本机 Antigravity Tools；请先在 Tools 中添加并授权目标账号。官方桌面显示目标邮箱后，Gauge 才会将它标为当前账号。[Google 登录说明](https://antigravity.google/docs/install/)
 
 Antigravity 页左上角从官方桌面的会话侧栏读取当前窗口可见的进行中对话。切换账号期间暂停显示，窗口和侧栏可读取后会自动更新。
 
@@ -29,7 +29,9 @@ Antigravity 页左上角从官方桌面的会话侧栏读取当前窗口可见�
 
 若浏览器给出一次性授权码，在原登录窗口填写。Gauge 检测到受支持的授权码输入框时，也可在面板使用「一次性授权码 → 提交授权码」。授权码仅在本次提交使用。待桌面显示目标邮箱，面板才会更新「桌面当前」。取消将停止本次检测；已在官方客户端完成的操作以桌面实际状态为准。
 
-额度按账号和模型组展示。Gauge 使用已授权账号的云端额度或桌面模型页读数。如果模型页已经打开，Gauge 可以通过辅助功能读取当前账号的额度。刷新会保留窗口焦点。 在 Antigravity 页右键点击刷新按钮，可启用「使用本机 Tools 查询当前账号额度」。Tools 运行时，Gauge 会使用其本机管理密钥查询当前桌面账号；关闭该选项即可停用。断网时保留上次读数，恢复连接后自动重试。选择图钉即可改变菜单栏关注组。
+Gauge 直接向 Google 查询每个已授权账号的额度。可导入账号 JSON、粘贴 Refresh Token 或通过浏览器授权。刷新无需运行 Antigravity 或 Tools，也不会打开桌面设置。桌面身份只用于标记当前账号和关联任务。查询失败时保留上次读数并标注缓存时间。点击图钉可选择菜单栏显示的模型组。
+
+Google OAuth 客户端须与签发 Refresh Token 的客户端一致。使用本机 `~/Library/Application Support/codexAppBar/antigravity-oauth.json`（字段 `clientId` 和 `clientSecret`，文件权限 600），或设置 `ANTIGRAVITY_OAUTH_CLIENT_ID` 和 `ANTIGRAVITY_OAUTH_CLIENT_SECRET`。客户端配置和账号凭证均应留在本机。
 
 左下显示当前平台的模型智商，右下显示本机 Token 用量。当前速度只使用连续生成样本，完成后有可信生成时间时可显示上次均速。
 

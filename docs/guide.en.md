@@ -21,7 +21,7 @@
 
 Use the Codex / Antigravity control at the top right of the panel to switch platforms. The menu bar immediately shows quota bars for the selected platform. The last refresh time appears to the left of the switch. Use the Used / Remaining control in the footer to change what the bars measure.
 
-On the Antigravity page, choose **Add** in the footer. The app opens the official desktop account settings. It can remember the signed-in account, select a saved account in a supported chooser, or initiate Google's sign-in. If the app needs Accessibility access, follow the prompt in System Settings. The pending action resumes once access is granted. To switch to a saved account, first add and authorize it in Antigravity Tools on this Mac, then choose **Switch** on its card. The app marks the account current once the official desktop shows the target email. [Google authentication](https://antigravity.google/docs/install/)
+On the Antigravity page, choose **Add** in the footer. With OAuth configured, Gauge opens Google sign-in in the browser. Otherwise, it can identify accounts through the desktop settings. Recognizing an email address alone does not authorize cloud quota requests. If the app needs Accessibility access, follow the prompt in System Settings. The pending action resumes once access is granted. To switch to a saved account, first add and authorize it in Antigravity Tools on this Mac, then choose **Switch** on its card. The app marks the account current once the official desktop shows the target email. [Google authentication](https://antigravity.google/docs/install/)
 
 The activity panel reads running conversations visible in the official Antigravity desktop sidebar. It pauses during account switches and resumes when the window and sidebar are readable.
 
@@ -29,7 +29,9 @@ Choose **Import** in the Antigravity footer and choose an account JSON export fr
 
 If the browser returns an authorization code, enter it in the original official sign-in window. When a supported code field is detected, the panel also offers **Authorization code → Submit code**. A code is used only for the current submission. The app marks an account active after the desktop shows the target email. Cancel stops the local attempt. Changes already applied in the desktop remain governed by its observed state.
 
-Gauge reads quotas from authorized accounts or the desktop Models page. With Accessibility permission, Gauge can read an already visible Models page. Refresh leaves the current window focused. In the Antigravity panel, right-click Refresh and enable “Use local Tools for current account quota” to query the running Tools service using its local management credential. Uncheck it to disable this integration. Offline accounts retain their last reading until a refresh succeeds. Pin a model group to track it in the menu bar.
+Gauge queries Google directly for each authorized account. Import account JSON, paste refresh tokens, or authorize in a browser. Neither desktop app needs to be running. Desktop identity is used for the current account and tasks. A failed refresh keeps the previous reading and shows its timestamp. Pin a model group to track it in the menu bar.
+
+Use the OAuth client that issued the refresh token. Configure `clientId` and `clientSecret` in `~/Library/Application Support/codexAppBar/antigravity-oauth.json` (mode 600), or set `ANTIGRAVITY_OAUTH_CLIENT_ID` and `ANTIGRAVITY_OAUTH_CLIENT_SECRET`. Keep client settings and account credentials local.
 
 Model intelligence appears at bottom left, and local token usage at bottom right. Live speed uses consecutive generation samples. A completed request can provide a last average when output and timing are both available.
 

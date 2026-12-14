@@ -61,11 +61,6 @@ nonisolated extension AntigravityScreen {
             $0.labels.contains { AntigravityAccountLabels.labeledEmail($0) != nil }
         }
     }
-    var modelQuotaVisible: Bool {
-        let lines = items.flatMap(\.labels).map { $0.lowercased() }
-        return lines.contains { $0.contains("limit remaining") || $0.contains("额度剩余") || $0.contains("剩余额度") }
-    }
-
     var evidence: AntigravitySessionEvidence {
         if authorizationCodeIndex != nil { return .authorizationCode }
         guard isAccountPage else {
@@ -264,27 +259,23 @@ actor AntigravityDesktopAccess: AntigravityAccountSurface {
         return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
     }
 
-    func observeForQuota() async throws -> AntigravitySessionEvidence {
-        try await startupQuotaEvidence().session
-    }
-
-    func startupQuotaEvidence() async throws -> AntigravityStartupQuotaEvidence {
+    func currentSession() async throws -> AntigravitySessionEvidence {
         let target = identifier
         guard let app = await MainActor.run(body: {
             NSRunningApplication.runningApplications(withBundleIdentifier: target).first { !$0.isTerminated }
-        }), verifiedReceiver(app.processIdentifier) else { return .init(session: .unavailable) }
+        }), verifiedReceiver(app.processIdentifier) else { return .unavailable }
 
         if AXIsProcessTrusted() {
             let view = try read(app).view
             if view.observedSession != .unavailable {
-                return .init(session: view.observedSession, quotaLabels: view.modelQuotaVisible ? view.items.flatMap(\.labels) : nil)
+                return view.observedSession
             }
         }
-        if target == "com.google.antigravity", let current = AntigravityToolsQuota.currentAccount() {
-            return .init(session: .signedIn(current.identity))
+        if target == "com.google.antigravity", let current = AntigravityDesktopProfile.currentAccount() {
+            return .signedIn(current.identity)
         }
         guard AXIsProcessTrusted() else { throw NativeAntigravityError.accessibility }
-        return .init(session: .unavailable)
+        return .unavailable
     }
 
     private func accountFrame(_ application: NSRunningApplication, navigate: Bool, allowSettingsProfile: Bool = false) async throws -> Frame {

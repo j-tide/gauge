@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import codexAppBar
 
-private actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
+actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
     enum Behavior {
         case quota(remaining: Double, tier: String)
         case invalidGrant
@@ -39,27 +39,6 @@ private actor StubCloudQuotaClient: AntigravityAccountQuotaClient {
                 projectId: "proj-\(credentials.email)"
             )
         }
-    }
-}
-
-private struct FailingNativeQuotaSource: AntigravityQuotaSource {
-    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-        throw AntigravityQuotaReadError.unavailable
-    }
-}
-
-private struct StartupDesktopQuotaSource: AntigravityQuotaSource {
-    let email: String
-
-    func read(expected: AntigravityLoginIdentity?) async throws -> AntigravityQuotaObservation {
-        throw AntigravityQuotaReadError.unavailable
-    }
-
-    func readStartupQuota(expected: AntigravityLoginIdentity, desktopLabels: [String]?) async throws -> AntigravityQuotaObservation {
-        try AntigravityNativeQuota.statusLine(
-            Data(#"{"email":"\#(email)","quota":{"gemini-weekly":{"remaining_fraction":0.82}}}"#.utf8),
-            sampled: .now
-        )
     }
 }
 
@@ -143,7 +122,6 @@ struct AntigravityCloudQuotaTests {
         let store = AntigravityStore(
             library: library,
             desktop: TestAntigravityDesktop(.signedIn(alpha)),
-            quotaSource: FailingNativeQuotaSource(),
             cloudClient: cloud,
             oauthConfig: { AntigravityOAuthConfig(clientId: "cid", clientSecret: "csec") },
             now: { now }
@@ -181,7 +159,6 @@ struct AntigravityCloudQuotaTests {
         let store = AntigravityStore(
             library: library,
             desktop: TestAntigravityDesktop(.signedOut),
-            quotaSource: FailingNativeQuotaSource(),
             cloudClient: cloud,
             oauthConfig: { AntigravityOAuthConfig(clientId: "cid", clientSecret: "csec") },
             now: { now }
@@ -378,6 +355,21 @@ struct AntigravityCloudQuotaTests {
         let fallbackRemaining = try #require(fallbackResponse.observation.quota.groups?.first?.buckets.first?.remaining)
         #expect(abs(fallbackRemaining - 55) < 0.001)
 
+        #expect(fallbackResponse.usedModelFallback)
+        let library = AntigravityAccountLibrary(file: nil)
+        let identity = try library.commitOAuthAccount(.init(email: creds.email, accessToken: creds.accessToken,
+             refreshToken: creds.refreshToken, idToken: "", expiresAt: nil), at: now)
+        let cached = AntigravityQuota(groups: [.init(displayName: "Gemini", buckets: [
+            .init(id: "gemini-5h", window: "5h", remainingFraction: 0.95, resetTime: nil),
+            .init(id: "gemini-weekly", window: "weekly", remainingFraction: 0.79, resetTime: nil)
+        ])], models: nil, lastUpdated: Int64(now.timeIntervalSince1970) - 60, subscriptionTier: nil, isForbidden: false)
+        try library.setQuota(cached, for: identity)
+        let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.unavailable),
+                                     cloudClient: fallbackClient, oauthConfig: { Self.testOAuthConfig }, now: { now })
+        await store.refreshAccount(identity)
+        #expect(store.accounts.first?.quota == cached)
+        #expect(store.quotaError(for: identity) == AntigravityCloudQuotaError.summaryUnavailable.localizedDescription)
+
         let forbiddenClient = AntigravityCloudQuotaClient { request in
             let url = request.url!
             if url.path.contains("loadCodeAssist") {
@@ -397,26 +389,49 @@ struct AntigravityCloudQuotaTests {
         let active = try #require(AntigravityLoginIdentity("active@example.test"))
         let backup = try #require(AntigravityLoginIdentity("backup@example.test"))
         let library = AntigravityAccountLibrary(file: nil)
-        try library.remember(active, at: now)
+        _ = try library.commitOAuthAccount(.init(email: active.email, accessToken: "acc", refreshToken: "ref", idToken: "", expiresAt: nil), at: now)
         let _ = try library.commitOAuthAccount(
             AntigravityOAuthTokens(email: backup.email, accessToken: "acc-b", refreshToken: "ref-b", idToken: "", expiresAt: nil),
             at: now
         )
         let cloud = StubCloudQuotaClient()
+        await cloud.set(.quota(remaining: 0.82, tier: "g1-pro-tier"), for: active.email)
         await cloud.set(.quota(remaining: 0.67, tier: "g1-pro-tier"), for: backup.email)
         let store = AntigravityStore(
             library: library,
-            desktop: TestAntigravityDesktop(.unavailable, settingsEvidence: .signedIn(active)),
-            quotaSource: StartupDesktopQuotaSource(email: active.email),
+            desktop: TestAntigravityDesktop(.signedIn(active)),
             cloudClient: cloud,
             oauthConfig: { Self.testOAuthConfig },
             now: { now }
         )
 
-        await store.refresh(minimumInterval: 120, confirmDesktopIfNeeded: true)
+        await store.refresh(minimumInterval: 120)
         #expect(store.currentAccount?.identity == active)
         #expect(store.currentAccount?.quota?.minimumRemaining == 82)
         #expect(store.accounts.first(where: { $0.identity == backup })?.quota?.minimumRemaining == 67)
-        #expect(await cloud.fetchedEmails == [backup.email])
+        #expect(await cloud.fetchedEmails.sorted() == [active.email, backup.email])
+    }
+
+    @Test func clientConfigurationFailureDoesNotInvalidateUserCredentials() async throws {
+        let client = AntigravityCloudQuotaClient { request in
+            try jsonResponse(request.url!, status: 400, object: ["error": "unauthorized_client"])
+        }
+        await #expect(throws: AntigravityOAuthError.missingClientConfiguration) {
+            _ = try await client.refreshAccessToken(refreshToken: "fixture", config: Self.testOAuthConfig)
+        }
+    }
+
+    @Test func throttlingAndEmptyResponsesNeverBecomeZeroReadings() async throws {
+        let credentials = AntigravityCredentials(email: "user@example.test", accessToken: "token", refreshToken: "fixture",
+                                                 idToken: "", accessTokenExpiresAt: nil, projectId: nil, tokenExpired: false)
+        for status in [429, 200] {
+            let client = AntigravityCloudQuotaClient { request in
+                try jsonResponse(request.url!, status: status, object: ["models": [:]])
+            }
+            let expected: AntigravityCloudQuotaError = status == 429 ? .rateLimited : .invalidResponse
+            await #expect(throws: expected) {
+                _ = try await client.fetchQuota(credentials: credentials, config: Self.testOAuthConfig)
+            }
+        }
     }
 }

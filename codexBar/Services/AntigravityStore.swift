@@ -466,6 +466,15 @@ final class AntigravityStore: ObservableObject {
             guard response.observation.quota.isForbidden != true else {
                 throw AntigravityCloudQuotaError.forbidden
             }
+            // Model reset dates cannot reliably distinguish weekly and five-hour windows.
+            if response.usedModelFallback,
+               let previous = accounts.first(where: { $0.identity == identity })?.quota,
+               previous.groups?.contains(where: { group in
+                   let windows = Set(group.buckets.map(\.windowLabel))
+                   return windows.contains("5h") && windows.contains("7d")
+               }) == true {
+                throw AntigravityCloudQuotaError.summaryUnavailable
+            }
             try library.setQuota(response.observation.quota, for: identity)
             if accounts != library.entries { accounts = library.entries }
             quotaErrors[identity] = nil

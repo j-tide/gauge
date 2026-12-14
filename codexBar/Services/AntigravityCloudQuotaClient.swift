@@ -11,11 +11,13 @@ nonisolated struct AntigravityCloudQuotaResponse: Sendable {
     let accessToken: String
     let accessTokenExpiresAt: Date?
     let projectId: String?
+    var usedModelFallback = false
 }
 
 nonisolated enum AntigravityCloudQuotaError: LocalizedError, Equatable {
     case invalidRefreshToken
     case unauthorized
+    case summaryUnavailable
     case rateLimited
     case forbidden
     case invalidResponse
@@ -24,6 +26,8 @@ nonisolated enum AntigravityCloudQuotaError: LocalizedError, Equatable {
         switch self {
         case .invalidRefreshToken:
             return L.zh ? "Antigravity 登录凭证已过期或被撤销，请重新授权。" : "Antigravity credentials expired or were revoked. Please reauthorize."
+        case .summaryUnavailable:
+            return L.zh ? "暂时无法获取完整额度，已保留上次读数。" : "Full quota unavailable. Showing the last reading."
         case .rateLimited:
             return L.zh ? "额度查询过于频繁，请稍后重试。" : "Too many quota requests. Try again later."
         case .forbidden:
@@ -142,6 +146,7 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             subscriptionTier: assist.subscriptionTier
         )
 
+        var usedModelFallback = false
         let finalGroups: [AntigravityQuota.Group]?
         switch try await fetchQuotaSummary(accessToken: accessToken, projectId: projectId) {
         case .forbidden:
@@ -157,8 +162,10 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
                 }
             }
             summaryGroups = Self.sortGroups(summaryGroups)
-            finalGroups = summaryGroups.isEmpty ? modelsQuota.groups : summaryGroups
+            usedModelFallback = summaryGroups.isEmpty
+            finalGroups = usedModelFallback ? modelsQuota.groups : summaryGroups
         case .unavailable:
+            usedModelFallback = true
             finalGroups = modelsQuota.groups
         }
 
@@ -175,7 +182,8 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             observation: AntigravityQuotaObservation(email: email, sampled: sampled, quota: quota),
             accessToken: accessToken,
             accessTokenExpiresAt: expiresAt,
-            projectId: projectId
+            projectId: projectId,
+            usedModelFallback: usedModelFallback
         )
     }
 
@@ -414,7 +422,6 @@ nonisolated final class AntigravityCloudQuotaClient: AntigravityAccountQuotaClie
             if let groups = Self.parseQuotaSummary(data), !groups.isEmpty {
                 return .groups(groups)
             }
-            return .unavailable
         }
         return .unavailable
     }

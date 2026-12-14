@@ -355,6 +355,21 @@ struct AntigravityCloudQuotaTests {
         let fallbackRemaining = try #require(fallbackResponse.observation.quota.groups?.first?.buckets.first?.remaining)
         #expect(abs(fallbackRemaining - 55) < 0.001)
 
+        #expect(fallbackResponse.usedModelFallback)
+        let library = AntigravityAccountLibrary(file: nil)
+        let identity = try library.commitOAuthAccount(.init(email: creds.email, accessToken: creds.accessToken,
+             refreshToken: creds.refreshToken, idToken: "", expiresAt: nil), at: now)
+        let cached = AntigravityQuota(groups: [.init(displayName: "Gemini", buckets: [
+            .init(id: "gemini-5h", window: "5h", remainingFraction: 0.95, resetTime: nil),
+            .init(id: "gemini-weekly", window: "weekly", remainingFraction: 0.79, resetTime: nil)
+        ])], models: nil, lastUpdated: Int64(now.timeIntervalSince1970) - 60, subscriptionTier: nil, isForbidden: false)
+        try library.setQuota(cached, for: identity)
+        let store = AntigravityStore(library: library, desktop: TestAntigravityDesktop(.unavailable),
+                                     cloudClient: fallbackClient, oauthConfig: { Self.testOAuthConfig }, now: { now })
+        await store.refreshAccount(identity)
+        #expect(store.accounts.first?.quota == cached)
+        #expect(store.quotaError(for: identity) == AntigravityCloudQuotaError.summaryUnavailable.localizedDescription)
+
         let forbiddenClient = AntigravityCloudQuotaClient { request in
             let url = request.url!
             if url.path.contains("loadCodeAssist") {
